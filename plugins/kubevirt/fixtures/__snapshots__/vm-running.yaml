@@ -272,6 +272,117 @@ panel:
           type: fields
       icon: speed
       title: Usage
+    - blocks:
+        - chart: kubevirt.io/VirtualMachine#0
+          data:
+            queries:
+              - sum(rate(kubevirt_vmi_cpu_usage_seconds_total{namespace="bioinformatics", name="kv-ubuntu-test"}[2m]))
+            range: 1h
+            rateWindow: 2m
+            series:
+              - last: 0.35
+                name: used
+                points: 5
+            step: 15s
+          events: true
+          format: cores
+          label: CPU (vCPUs in use)
+          max: 2
+          type: chart
+        - chart: kubevirt.io/VirtualMachine#1
+          data:
+            queries:
+              - sum(kubevirt_vmi_memory_used_bytes{namespace="bioinformatics", name="kv-ubuntu-test"})
+              - sum(kubevirt_vmi_memory_resident_bytes{namespace="bioinformatics", name="kv-ubuntu-test"})
+              - sum(kubevirt_vmi_memory_domain_bytes{namespace="bioinformatics", name="kv-ubuntu-test"})
+            range: 1h
+            rateWindow: 2m
+            series:
+              - last: 1.073741824e+09
+                name: used by the guest
+                points: 241
+              - last: 1.50464512e+09
+                name: host resident
+                points: 241
+              - last: 4.294967296e+09
+                name: domain total
+                points: 241
+                style: dashed
+            step: 15s
+          events: true
+          format: bytes
+          label: Memory
+          type: chart
+        - chart: kubevirt.io/VirtualMachine#2
+          data:
+            queries:
+              - sum(rate(kubevirt_vmi_network_receive_bytes_total{namespace="bioinformatics", name="kv-ubuntu-test"}[2m]))
+              - sum(rate(kubevirt_vmi_network_transmit_bytes_total{namespace="bioinformatics", name="kv-ubuntu-test"}[2m]))
+            range: 1h
+            rateWindow: 2m
+            series:
+              - last: 20480
+                name: receive
+                points: 3
+              - last: 5120
+                name: transmit
+                points: 3
+            step: 15s
+          format: bytesPerSecond
+          label: Network
+          type: chart
+        - chart: kubevirt.io/VirtualMachine#3
+          data:
+            queries:
+              - sum(rate(kubevirt_vmi_storage_read_traffic_bytes_total{namespace="bioinformatics", name="kv-ubuntu-test"}[2m]))
+              - sum(rate(kubevirt_vmi_storage_write_traffic_bytes_total{namespace="bioinformatics", name="kv-ubuntu-test"}[2m]))
+            range: 1h
+            rateWindow: 2m
+            series:
+              - last: 3.145728e+06
+                name: read
+                points: 2
+              - last: 20480
+                name: write
+                points: 2
+            step: 15s
+          format: bytesPerSecond
+          label: Disk throughput
+          type: chart
+        - chart: kubevirt.io/VirtualMachine#4
+          data:
+            queries:
+              - sum(rate(kubevirt_vmi_storage_iops_read_total{namespace="bioinformatics", name="kv-ubuntu-test"}[2m]))
+              - sum(rate(kubevirt_vmi_storage_iops_write_total{namespace="bioinformatics", name="kv-ubuntu-test"}[2m]))
+            range: 1h
+            rateWindow: 2m
+            series:
+              - last: 120
+                name: read
+                points: 2
+              - last: 45
+                name: write
+                points: 2
+            step: 15s
+          format: number
+          label: Disk IOPS
+          type: chart
+        - chart: kubevirt.io/VirtualMachine#5
+          data:
+            queries:
+              - sum(rate(kubevirt_vmi_vcpu_wait_seconds_total{namespace="bioinformatics", name="kv-ubuntu-test"}[2m]))
+            range: 1h
+            rateWindow: 2m
+            series:
+              - last: 0.0125
+                name: waiting
+                points: 2
+            step: 15s
+          format: cores
+          label: vCPU wait (vCPUs ready but not on a host CPU)
+          type: chart
+      icon: history
+      title: Usage history
 actions:
   - body:
       spec:
