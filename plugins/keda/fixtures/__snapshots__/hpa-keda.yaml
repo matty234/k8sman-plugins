@@ -1,0 +1,21 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: autoscaling/HorizontalPodAutoscaler shop/keda-hpa-web
+panel:
+  sections:
+    - blocks:
+        - severity: info
+          text: 'Managed by KEDA: edit the ScaledObject; changes here are overwritten.'
+          type: message
+        - items:
+            - label: ScaledObject
+              link:
+                group: keda.sh
+                kind: ScaledObject
+                name: web
+                namespace: shop
+              type: text
+              value: web
+          type: fields
+      icon: auto_awesome
+      placement: top
+      title: KEDA

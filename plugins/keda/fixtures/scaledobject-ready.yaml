@@ -1,0 +1,78 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: web
+  namespace: shop
+  uid: 22222222-0000-0000-0000-000000000001
+  creationTimestamp: "2025-09-01T00:00:00Z"
+spec:
+  scaleTargetRef:
+    name: web
+  pollingInterval: 15
+  minReplicaCount: 2
+  maxReplicaCount: 20
+  fallback:
+    failureThreshold: 3
+    replicas: 4
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 120
+  triggers:
+    - type: prometheus
+      name: rps
+      metricType: AverageValue
+      metadata:
+        serverAddress: http://prometheus.monitoring.svc:9090
+        query: sum(rate(http_requests_total{app="web"}[2m]))
+        threshold: "100"
+    - type: rabbitmq
+      authenticationRef:
+        name: rabbitmq-auth
+      metadata:
+        protocol: amqp
+        queueName: orders
+        value: "20"
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: "70"
+status:
+  hpaName: keda-hpa-web
+  lastActiveTime: "2025-12-31T23:50:00Z"
+  externalMetricNames: [s0-prometheus-rps, s1-rabbitmq-orders]
+  health:
+    s0-prometheus-rps:
+      numberOfFailures: 0
+      status: Happy
+    s1-rabbitmq-orders:
+      numberOfFailures: 0
+      status: Happy
+  conditions:
+    - {type: Ready, status: "True", reason: ScaledObjectReady, message: ScaledObject is defined correctly and is ready for scaling, lastTransitionTime: "2025-09-01T00:00:10Z"}
+    - {type: Active, status: "True", reason: ScalerActive, message: Scaling is performed because triggers are active, lastTransitionTime: "2025-12-31T23:50:00Z"}
+    - {type: Fallback, status: "False", reason: NoFallbackFound, message: No fallback is active on the scaled object, lastTransitionTime: "2025-09-01T00:00:10Z"}
+    - {type: Paused, status: "False", reason: ScaledObjectUnpaused, message: ScaledObject is unpaused, lastTransitionTime: "2025-09-01T00:00:10Z"}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: keda-hpa-web
+  namespace: shop
+  ownerReferences:
+    - {apiVersion: keda.sh/v1alpha1, kind: ScaledObject, name: web, uid: 22222222-0000-0000-0000-000000000001, controller: true}
+spec:
+  minReplicas: 2
+  maxReplicas: 20
+status:
+  currentReplicas: 6
+  desiredReplicas: 6
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: shop
+spec:
+  replicas: 6

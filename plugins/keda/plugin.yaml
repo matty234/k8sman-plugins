@@ -1,0 +1,842 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/matty234/k8sman/main/schema/plugin.v1.json
+#
+# KEDA (keda.sh): ScaledObjects, ScaledJobs and trigger authentications.
+# Ready, paused and fallback state, triggers, scaler health, pause and
+# resume actions, and a KEDA section on the Deployments and StatefulSets a
+# ScaledObject scales. Scaling changes only patch the ScaledObject or
+# ScaledJob; nothing runs a command.
+# Without a cluster: k8sman-server plugin test plugins/keda
+apiVersion: k8sman.dev/v1
+id: keda
+name: KEDA
+version: 1.0.0
+description: Ready, paused and fallback state, triggers and scaler health for KEDA ScaledObjects and ScaledJobs, trigger authentications, pause and resume actions, and alerts.
+authors: [k8sman community]
+homepage: https://keda.sh
+minAppVersion: "0.2.17"
+
+permissions:
+  read:
+    - keda.sh/ScaledObject
+    - keda.sh/ScaledJob
+    - keda.sh/TriggerAuthentication
+    - keda.sh/ClusterTriggerAuthentication
+    - autoscaling/HorizontalPodAutoscaler   # the HPA KEDA manages for a ScaledObject
+    - apps/Deployment                       # the target of a ScaledObject
+    - apps/StatefulSet
+    - batch/Job                             # the Jobs a ScaledJob creates
+  patch:
+    - keda.sh/ScaledObject
+    - keda.sh/ScaledJob
+
+nav:
+  title: KEDA
+  kinds:
+    - keda.sh/ScaledObject
+    - keda.sh/ScaledJob
+    - keda.sh/TriggerAuthentication
+    - keda.sh/ClusterTriggerAuthentication
+
+kinds:
+  keda.sh/ScaledObject:
+    icon: auto_awesome
+    variables: &soVariables
+      ready: condition(object, "Ready")
+      # Paused by either annotation, or the Paused condition says so.
+      paused: >-
+        object.metadata.?annotations[?"autoscaling.keda.sh/paused"].orValue("") == "true" ||
+        object.metadata.?annotations[?"autoscaling.keda.sh/paused-replicas"].hasValue() ||
+        conditionTrue(object, "Paused")
+      pausedReplicas: object.metadata.?annotations[?"autoscaling.keda.sh/paused-replicas"]
+      fallback: conditionTrue(object, "Fallback")
+      healthRows: >-
+        object.?status.?health.orValue({}).map(k, k).sort().map(k, {
+          "name": k,
+          "status": string(object.status.health[k].?status.orValue("")),
+          "failures": object.status.health[k].?numberOfFailures.orValue(0)})
+      failing: variables.healthRows.filter(h, h.status == "Failing").map(h, string(h.name))
+      targetKind: object.spec.scaleTargetRef.?kind.orValue("Deployment")
+      target: variables.targetKind + "/" + object.spec.scaleTargetRef.name
+      targetGroup: >-
+        object.spec.scaleTargetRef.?apiVersion.orValue("apps/v1").split("/").size() > 1 ?
+        object.spec.scaleTargetRef.?apiVersion.orValue("apps/v1").split("/")[0] : ""
+      triggerTypes: object.spec.?triggers.orValue([]).map(t, string(t.type)).distinct().join(", ")
+    related:
+      hpa:
+        kind: autoscaling/HorizontalPodAutoscaler
+        name: object.?status.?hpaName.orValue("keda-hpa-" + object.metadata.name)
+      deployment:
+        kind: apps/Deployment
+        name: object.spec.scaleTargetRef.name
+        when: >-
+          object.spec.scaleTargetRef.?kind.orValue("Deployment") == "Deployment" &&
+          object.spec.scaleTargetRef.?apiVersion.orValue("apps/v1").startsWith("apps/")
+      statefulSet:
+        kind: apps/StatefulSet
+        name: object.spec.scaleTargetRef.name
+        when: >-
+          object.spec.scaleTargetRef.?kind.orValue("Deployment") == "StatefulSet" &&
+          object.spec.scaleTargetRef.?apiVersion.orValue("apps/v1").startsWith("apps/")
+    hideColumns: ["*"]
+    columns:
+      - name: Ready
+        type: status
+        value: >-
+          variables.paused ? "Paused" :
+          conditionTrue(object, "Ready") ? "Ready" : string(variables.ready.?reason.orValue("Pending"))
+      - name: Target
+        value: variables.target
+      - name: Min
+        type: number
+        value: object.spec.?minReplicaCount.orValue(0)
+      - name: Max
+        type: number
+        value: object.spec.?maxReplicaCount.orValue(100)
+      - name: Triggers
+        value: variables.triggerTypes
+      - name: Active
+        type: bool
+        value: conditionTrue(object, "Active")
+      - name: Fallback
+        type: bool
+        value: variables.fallback
+    panel:
+      generic: collapse
+      sections:
+        - title: Scaling
+          icon: auto_awesome
+          badge:
+            text: >-
+              variables.paused ? "Paused" :
+              conditionTrue(object, "Ready") ? "Ready" : string(variables.ready.?reason.orValue("Pending"))
+            severity: >-
+              variables.paused ? "info" : variables.fallback ? "warning" :
+              conditionTrue(object, "Ready") ? "ok" : variables.ready.hasValue() ? "error" : "neutral"
+          blocks:
+            - type: message
+              severity: error
+              when: variables.ready.hasValue() && !conditionTrue(object, "Ready") && !variables.paused
+              title: string(variables.ready.?reason.orValue("Not ready"))
+              text: string(variables.ready.?message.orValue(""))
+            - type: message
+              severity: warning
+              when: variables.fallback
+              title: '"Fallback is active"'
+              text: >-
+                "Scalers are failing, so KEDA holds " +
+                string(object.spec.?fallback.?replicas.orValue("the fallback number of")) + " replicas."
+            - type: message
+              severity: info
+              when: variables.paused
+              text: >-
+                variables.pausedReplicas.hasValue()
+                  ? "Autoscaling is paused at " + string(variables.pausedReplicas.value()) + " replicas."
+                  : "Autoscaling is paused."
+            - type: badges
+              items:
+                - text: '"Active"'
+                  when: conditionTrue(object, "Active")
+                  severity: '"ok"'
+                - text: '"Inactive"'
+                  when: condition(object, "Active").hasValue() && !conditionTrue(object, "Active")
+                  severity: '"neutral"'
+                - text: '"Paused"'
+                  when: variables.paused
+                  severity: '"info"'
+                - text: '"Fallback"'
+                  when: variables.fallback
+                  severity: '"warning"'
+            - type: fields
+              items:
+                - label: Target
+                  value: variables.target
+                  link: ref(variables.targetGroup, variables.targetKind, object.spec.scaleTargetRef.name)
+                - label: Min replicas
+                  type: number
+                  value: object.spec.?minReplicaCount.orValue(0)
+                - label: Max replicas
+                  type: number
+                  value: object.spec.?maxReplicaCount.orValue(100)
+                - label: Idle replicas
+                  type: number
+                  value: object.spec.?idleReplicaCount
+                - label: Polling interval
+                  value: 'string(object.spec.?pollingInterval.orValue(30)) + "s"'
+                - label: Cooldown period
+                  value: 'string(object.spec.?cooldownPeriod.orValue(300)) + "s"'
+                - label: Current replicas
+                  type: number
+                  value: related.?hpa.?status.?currentReplicas
+                - label: Desired replicas
+                  type: number
+                  value: related.?hpa.?status.?desiredReplicas
+                - label: HPA
+                  value: related.hpa.metadata.name
+                  link: ref(related.hpa)
+                  when: has(related.hpa)
+                - label: Paused replicas
+                  value: variables.pausedReplicas
+                  when: variables.pausedReplicas.hasValue()
+                - label: Last active
+                  type: age
+                  value: object.?status.?lastActiveTime
+        - &triggersSection
+          title: Triggers
+          icon: bolt
+          when: size(object.spec.?triggers.orValue([])) > 0
+          summary: string(size(object.spec.triggers))
+          blocks:
+            - type: table
+              rows: object.spec.triggers
+              columns:
+                - name: Type
+                  value: item.type
+                - name: Name
+                  value: item.?name
+                - name: Metric type
+                  value: item.?metricType
+                - name: Authentication
+                  value: item.?authenticationRef.?name
+                  link: >-
+                    item.?authenticationRef.hasValue()
+                      ? ref("keda.sh", item.authenticationRef.?kind.orValue("TriggerAuthentication"), item.authenticationRef.name)
+                      : dyn(null)
+                - name: Metadata
+                  type: code
+                  detail: true
+                  value: item.?metadata
+        - title: Scaler health
+          icon: monitor_heart
+          when: size(variables.healthRows) > 0
+          summary: 'size(variables.failing) > 0 ? string(size(variables.failing)) + " failing" : "all healthy"'
+          blocks:
+            - type: table
+              rows: variables.healthRows
+              columns:
+                - name: Metric
+                  value: item.name
+                  mono: true
+                - name: Status
+                  type: status
+                  value: item.status
+                  severity: 'item.status == "Happy" ? "ok" : item.status == "Failing" ? "error" : "neutral"'
+                - name: Failures
+                  type: number
+                  value: item.failures
+        - title: Fallback
+          icon: rule
+          when: has(object.spec.fallback)
+          blocks:
+            - type: fields
+              items:
+                - label: Failure threshold
+                  type: number
+                  value: object.spec.fallback.?failureThreshold
+                - label: Replicas
+                  type: number
+                  value: object.spec.fallback.?replicas
+                - label: Behavior
+                  value: object.spec.fallback.?behavior
+        - title: HPA behavior
+          icon: tune
+          when: object.spec.?advanced.?horizontalPodAutoscalerConfig.?behavior.hasValue()
+          blocks:
+            - type: code
+              value: object.spec.advanced.horizontalPodAutoscalerConfig.behavior
+        - title: Conditions
+          blocks:
+            - type: conditions
+    actions:
+      - id: pause
+        label: Pause
+        icon: stop
+        dangerous: false
+        when: '!variables.paused'
+        message: KEDA stops scaling this workload and leaves it at its current replica count.
+        patch:
+          type: merge
+          body: '{"metadata": {"annotations": {"autoscaling.keda.sh/paused": "true"}}}'
+      - id: pause-at
+        label: Pause at replicas…
+        icon: stop
+        dangerous: false
+        message: KEDA scales the workload to this number and stops autoscaling.
+        inputs:
+          - name: replicas
+            label: Replicas
+            type: int
+            default: object.?status.?pausedReplicaCount.orValue(object.spec.?minReplicaCount.orValue(0))
+            validate: input.replicas >= 0
+            validateMessage: Enter 0 or more.
+        patch:
+          type: merge
+          body: '{"metadata": {"annotations": {"autoscaling.keda.sh/paused-replicas": string(input.replicas)}}}'
+      - id: resume
+        label: Resume
+        icon: play_arrow
+        dangerous: false
+        when: variables.paused
+        patch:
+          type: merge
+          body: '{"metadata": {"annotations": {"autoscaling.keda.sh/paused": null, "autoscaling.keda.sh/paused-replicas": null}}}'
+      - id: set-range
+        label: Set replica range…
+        icon: tune
+        dangerous: false
+        inputs:
+          - name: min
+            label: Min replicas
+            type: int
+            default: object.spec.?minReplicaCount.orValue(0)
+            validate: input.min >= 0 && input.min <= input.max && input.max >= 1
+            validateMessage: Min must be 0 or more and no larger than max; max must be at least 1.
+          - name: max
+            label: Max replicas
+            type: int
+            default: object.spec.?maxReplicaCount.orValue(100)
+            validate: input.min >= 0 && input.min <= input.max && input.max >= 1
+            validateMessage: Min must be 0 or more and no larger than max; max must be at least 1.
+        patch:
+          type: merge
+          body: '{"spec": {"minReplicaCount": input.min, "maxReplicaCount": input.max}}'
+    alerts:
+      - id: not-ready
+        label: ScaledObjects not ready
+        severity: error
+        section: workloads
+        when: variables.ready.hasValue() && !conditionTrue(object, "Ready") && !variables.paused
+        message: string(variables.ready.?message.orValue("Not ready"))
+        since: variables.ready.?lastTransitionTime.orValue(object.metadata.creationTimestamp)
+      - id: fallback
+        label: ScaledObjects in fallback
+        severity: warning
+        section: workloads
+        when: variables.fallback
+        message: '"Scalers are failing; holding " + string(object.spec.?fallback.?replicas.orValue("the fallback number of")) + " replicas"'
+        since: condition(object, "Fallback").?lastTransitionTime.orValue(object.metadata.creationTimestamp)
+      - id: scalers-failing
+        label: ScaledObjects with failing scalers
+        severity: warning
+        section: workloads
+        when: size(variables.failing) > 0 && !variables.fallback
+        message: '"Failing: " + variables.failing.join(", ")'
+        since: condition(object, "Ready").?lastTransitionTime.orValue(object.metadata.creationTimestamp)
+    status:
+      label: ScaledObjects
+      counts:
+        - label: not ready
+          severity: error
+          when: >-
+            condition(object, "Ready").hasValue() && !conditionTrue(object, "Ready") &&
+            !(object.metadata.?annotations[?"autoscaling.keda.sh/paused"].orValue("") == "true" ||
+              object.metadata.?annotations[?"autoscaling.keda.sh/paused-replicas"].hasValue() ||
+              conditionTrue(object, "Paused"))
+        - label: fallback
+          severity: warning
+          when: conditionTrue(object, "Fallback")
+        - label: paused
+          severity: info
+          when: >-
+            object.metadata.?annotations[?"autoscaling.keda.sh/paused"].orValue("") == "true" ||
+            object.metadata.?annotations[?"autoscaling.keda.sh/paused-replicas"].hasValue() ||
+            conditionTrue(object, "Paused")
+    templates:
+      - name: CPU utilization
+        description: Scale a Deployment on average CPU, between 2 and 10 replicas
+        yaml: |
+          apiVersion: keda.sh/v1alpha1
+          kind: ScaledObject
+          metadata:
+            name: ${name:web}
+            namespace: ${namespace}
+          spec:
+            scaleTargetRef:
+              name: ${target:web}
+            minReplicaCount: 2
+            maxReplicaCount: 10
+            triggers:
+              - type: cpu
+                metricType: Utilization
+                metadata:
+                  value: "60"
+      - name: Prometheus query
+        description: Scale on the result of a PromQL query
+        yaml: |
+          apiVersion: keda.sh/v1alpha1
+          kind: ScaledObject
+          metadata:
+            name: ${name:web}
+            namespace: ${namespace}
+          spec:
+            scaleTargetRef:
+              name: ${target:web}
+            minReplicaCount: 1
+            maxReplicaCount: 20
+            triggers:
+              - type: prometheus
+                metadata:
+                  serverAddress: ${prometheus:http://prometheus.monitoring.svc:9090}
+                  query: ${query:sum(rate(http_requests_total{app="web"}[2m]))}
+                  threshold: "100"
+      - name: Cron schedule
+        description: Run more replicas during working hours
+        yaml: |
+          apiVersion: keda.sh/v1alpha1
+          kind: ScaledObject
+          metadata:
+            name: ${name:web}
+            namespace: ${namespace}
+          spec:
+            scaleTargetRef:
+              name: ${target:web}
+            minReplicaCount: 1
+            triggers:
+              - type: cron
+                metadata:
+                  timezone: ${timezone:Europe/London}
+                  start: 0 8 * * 1-5
+                  end: 0 18 * * 1-5
+                  desiredReplicas: "5"
+      - name: RabbitMQ queue
+        description: Scale a consumer on queue length, with the connection string in a Secret
+        yaml: |
+          apiVersion: keda.sh/v1alpha1
+          kind: ScaledObject
+          metadata:
+            name: ${name:worker}
+            namespace: ${namespace}
+          spec:
+            scaleTargetRef:
+              name: ${target:worker}
+            minReplicaCount: 0
+            maxReplicaCount: 30
+            triggers:
+              - type: rabbitmq
+                metadata:
+                  protocol: amqp
+                  queueName: ${queue:tasks}
+                  mode: QueueLength
+                  value: "20"
+                authenticationRef:
+                  name: ${auth:rabbitmq-auth}
+          ---
+          apiVersion: keda.sh/v1alpha1
+          kind: TriggerAuthentication
+          metadata:
+            name: ${auth:rabbitmq-auth}
+            namespace: ${namespace}
+          spec:
+            secretTargetRef:
+              - parameter: host
+                name: ${secret:rabbitmq-conn}
+                key: host
+
+  keda.sh/ScaledJob:
+    icon: schedule
+    variables:
+      ready: condition(object, "Ready")
+      paused: >-
+        object.metadata.?annotations[?"autoscaling.keda.sh/paused"].orValue("") == "true" ||
+        conditionTrue(object, "Paused")
+      triggerTypes: object.spec.?triggers.orValue([]).map(t, string(t.type)).distinct().join(", ")
+    related:
+      jobs:
+        kind: batch/Job
+        owner: true
+    hideColumns: ["*"]
+    columns:
+      - name: Ready
+        type: status
+        value: >-
+          variables.paused ? "Paused" :
+          conditionTrue(object, "Ready") ? "Ready" : string(variables.ready.?reason.orValue("Pending"))
+      - name: Min
+        type: number
+        value: object.spec.?minReplicaCount.orValue(0)
+      - name: Max
+        type: number
+        value: object.spec.?maxReplicaCount.orValue(100)
+      - name: Strategy
+        value: object.spec.?scalingStrategy.?strategy.orValue("default")
+      - name: Triggers
+        value: variables.triggerTypes
+      - name: Paused
+        type: bool
+        value: variables.paused
+    panel:
+      generic: collapse
+      sections:
+        - title: Scaling
+          icon: schedule
+          badge:
+            text: >-
+              variables.paused ? "Paused" :
+              conditionTrue(object, "Ready") ? "Ready" : string(variables.ready.?reason.orValue("Pending"))
+            severity: >-
+              variables.paused ? "info" :
+              conditionTrue(object, "Ready") ? "ok" : variables.ready.hasValue() ? "error" : "neutral"
+          blocks:
+            - type: message
+              severity: error
+              when: variables.ready.hasValue() && !conditionTrue(object, "Ready") && !variables.paused
+              title: string(variables.ready.?reason.orValue("Not ready"))
+              text: string(variables.ready.?message.orValue(""))
+            - type: message
+              severity: info
+              when: variables.paused
+              text: '"Autoscaling is paused: no new Jobs are created."'
+            - type: fields
+              items:
+                - label: Strategy
+                  value: object.spec.?scalingStrategy.?strategy.orValue("default")
+                - label: Min replicas
+                  type: number
+                  value: object.spec.?minReplicaCount.orValue(0)
+                - label: Max replicas
+                  type: number
+                  value: object.spec.?maxReplicaCount.orValue(100)
+                - label: Polling interval
+                  value: 'string(object.spec.?pollingInterval.orValue(30)) + "s"'
+                - label: Successful Jobs kept
+                  type: number
+                  value: object.spec.?successfulJobsHistoryLimit.orValue(100)
+                - label: Failed Jobs kept
+                  type: number
+                  value: object.spec.?failedJobsHistoryLimit.orValue(100)
+                - label: Last active
+                  type: age
+                  value: object.?status.?lastActiveTime
+        - title: Jobs
+          icon: history
+          when: size(related.jobs) > 0
+          summary: string(size(related.jobs))
+          blocks:
+            - type: table
+              rows: related.jobs
+              sortBy: Age
+              descending: true
+              limit: 10
+              columns:
+                - name: Name
+                  value: item.metadata.name
+                  link: ref(item)
+                - name: Status
+                  type: status
+                  value: >-
+                    conditionTrue(item, "Complete") ? "Complete" :
+                    conditionTrue(item, "Failed") ? "Failed" : "Running"
+                - name: Started
+                  type: age
+                  value: item.?status.?startTime
+                - name: Age
+                  type: age
+                  value: item.metadata.creationTimestamp
+        - *triggersSection
+        - title: Conditions
+          blocks:
+            - type: conditions
+    actions:
+      - &pause
+        id: pause
+        label: Pause
+        icon: stop
+        dangerous: false
+        when: '!variables.paused'
+        message: KEDA stops creating Jobs for this ScaledJob. Running Jobs finish.
+        patch:
+          type: merge
+          body: '{"metadata": {"annotations": {"autoscaling.keda.sh/paused": "true"}}}'
+      - &resume
+        id: resume
+        label: Resume
+        icon: play_arrow
+        dangerous: false
+        when: variables.paused
+        patch:
+          type: merge
+          body: '{"metadata": {"annotations": {"autoscaling.keda.sh/paused": null}}}'
+    alerts:
+      - id: not-ready
+        label: ScaledJobs not ready
+        severity: error
+        section: jobs
+        when: variables.ready.hasValue() && !conditionTrue(object, "Ready") && !variables.paused
+        message: string(variables.ready.?message.orValue("Not ready"))
+        since: variables.ready.?lastTransitionTime.orValue(object.metadata.creationTimestamp)
+    status:
+      label: ScaledJobs
+      counts:
+        - label: not ready
+          severity: error
+          when: >-
+            condition(object, "Ready").hasValue() && !conditionTrue(object, "Ready") &&
+            !(object.metadata.?annotations[?"autoscaling.keda.sh/paused"].orValue("") == "true" ||
+              conditionTrue(object, "Paused"))
+        - label: paused
+          severity: info
+          when: >-
+            object.metadata.?annotations[?"autoscaling.keda.sh/paused"].orValue("") == "true" ||
+            conditionTrue(object, "Paused")
+    templates:
+      - name: Queue-driven Jobs
+        description: Run one Job per batch of RabbitMQ messages
+        yaml: |
+          apiVersion: keda.sh/v1alpha1
+          kind: ScaledJob
+          metadata:
+            name: ${name:worker}
+            namespace: ${namespace}
+          spec:
+            jobTargetRef:
+              template:
+                spec:
+                  containers:
+                    - name: worker
+                      image: ${image:busybox}
+                      command: ["sh", "-c", "echo processing; sleep 5"]
+                  restartPolicy: Never
+            pollingInterval: 30
+            maxReplicaCount: 10
+            successfulJobsHistoryLimit: 5
+            failedJobsHistoryLimit: 5
+            scalingStrategy:
+              strategy: default
+            triggers:
+              - type: rabbitmq
+                metadata:
+                  protocol: amqp
+                  queueName: ${queue:tasks}
+                  mode: QueueLength
+                  value: "5"
+                authenticationRef:
+                  name: ${auth:rabbitmq-auth}
+
+  # TriggerAuthentication and ClusterTriggerAuthentication have the same
+  # spec. Each kind keeps its own templates.
+  keda.sh/TriggerAuthentication:
+    icon: vpn_key
+    variables: &authVariables
+      sources: >-
+        [object.spec.?secretTargetRef.hasValue() ? "secretTargetRef" : "",
+         object.spec.?configMapTargetRef.hasValue() ? "configMapTargetRef" : "",
+         object.spec.?env.hasValue() ? "env" : "",
+         object.spec.?podIdentity.?provider.orValue("none") != "none" ? "podIdentity" : "",
+         object.spec.?hashiCorpVault.hasValue() ? "hashiCorpVault" : "",
+         object.spec.?azureKeyVault.hasValue() ? "azureKeyVault" : "",
+         object.spec.?awsSecretManager.hasValue() ? "awsSecretManager" : "",
+         object.spec.?gcpSecretManager.hasValue() ? "gcpSecretManager" : "",
+         object.spec.?boundServiceAccountToken.hasValue() ? "boundServiceAccountToken" : ""].filter(s, s != "")
+    related: &authRelated
+      scaledObjects:
+        kind: keda.sh/ScaledObject
+        filter: >-
+          item.spec.?triggers.orValue([]).exists(t,
+            t.?authenticationRef.?name.orValue("") == object.metadata.name &&
+            t.?authenticationRef.?kind.orValue("TriggerAuthentication") ==
+              (ns == "" ? "ClusterTriggerAuthentication" : "TriggerAuthentication"))
+      scaledJobs:
+        kind: keda.sh/ScaledJob
+        filter: >-
+          item.spec.?triggers.orValue([]).exists(t,
+            t.?authenticationRef.?name.orValue("") == object.metadata.name &&
+            t.?authenticationRef.?kind.orValue("TriggerAuthentication") ==
+              (ns == "" ? "ClusterTriggerAuthentication" : "TriggerAuthentication"))
+    columns: &authColumns
+      - name: Sources
+        value: variables.sources.join(", ")
+    panel: &authPanel
+      generic: collapse
+      sections:
+        - title: Authentication
+          icon: vpn_key
+          blocks:
+            - type: chips
+              when: size(variables.sources) > 0
+              items: variables.sources
+            - type: fields
+              when: object.spec.?podIdentity.?provider.orValue("none") != "none"
+              items:
+                - label: Pod identity
+                  value: object.spec.?podIdentity.?provider
+                - label: Identity ID
+                  value: object.spec.?podIdentity.?identityId
+                  mono: true
+                - label: Identity owner
+                  value: object.spec.?podIdentity.?identityOwner
+        - title: Secrets
+          icon: key
+          when: size(object.spec.?secretTargetRef.orValue([])) > 0
+          summary: string(size(object.spec.secretTargetRef))
+          blocks:
+            - type: table
+              rows: object.spec.secretTargetRef
+              columns:
+                - name: Parameter
+                  value: item.parameter
+                - name: Secret
+                  value: item.name
+                  link: ref("", "Secret", item.name)
+                - name: Key
+                  value: item.key
+                  mono: true
+        - title: ConfigMaps
+          icon: description
+          when: size(object.spec.?configMapTargetRef.orValue([])) > 0
+          summary: string(size(object.spec.configMapTargetRef))
+          blocks:
+            - type: table
+              rows: object.spec.configMapTargetRef
+              columns:
+                - name: Parameter
+                  value: item.parameter
+                - name: ConfigMap
+                  value: item.name
+                  link: ref("", "ConfigMap", item.name)
+                - name: Key
+                  value: item.key
+                  mono: true
+        - title: Environment
+          icon: terminal
+          when: size(object.spec.?env.orValue([])) > 0
+          summary: string(size(object.spec.env))
+          blocks:
+            - type: table
+              rows: object.spec.env
+              columns:
+                - name: Parameter
+                  value: item.parameter
+                - name: Variable
+                  value: item.name
+                  mono: true
+                - name: Container
+                  value: item.?containerName
+        - title: Providers
+          icon: lock
+          when: >-
+            object.spec.?hashiCorpVault.hasValue() || object.spec.?azureKeyVault.hasValue() ||
+            object.spec.?awsSecretManager.hasValue() || object.spec.?gcpSecretManager.hasValue() ||
+            object.spec.?boundServiceAccountToken.hasValue()
+          blocks:
+            - type: settings
+              value: >-
+                {?"hashiCorpVault": object.spec.?hashiCorpVault,
+                 ?"azureKeyVault": object.spec.?azureKeyVault,
+                 ?"awsSecretManager": object.spec.?awsSecretManager,
+                 ?"gcpSecretManager": object.spec.?gcpSecretManager,
+                 ?"boundServiceAccountToken": object.spec.?boundServiceAccountToken}
+        - title: Used by
+          icon: link
+          summary: string(size(related.scaledObjects) + size(related.scaledJobs))
+          blocks:
+            - type: table
+              rows: related.scaledObjects + related.scaledJobs
+              empty: No ScaledObject or ScaledJob uses this authentication.
+              columns:
+                - name: Name
+                  value: item.metadata.name
+                  link: ref(item)
+                - name: Kind
+                  value: item.kind
+                - name: Namespace
+                  value: item.metadata.namespace
+    templates:
+      - name: Secret parameters
+        description: Pass trigger parameters from keys of a Secret in this namespace
+        yaml: |
+          apiVersion: keda.sh/v1alpha1
+          kind: TriggerAuthentication
+          metadata:
+            name: ${name:my-auth}
+            namespace: ${namespace}
+          spec:
+            secretTargetRef:
+              - parameter: ${parameter:password}
+                name: ${secret:my-secret}
+                key: ${key:password}
+
+  keda.sh/ClusterTriggerAuthentication:
+    icon: vpn_key
+    variables: *authVariables
+    related: *authRelated
+    columns: *authColumns
+    panel: *authPanel
+    templates:
+      - name: Pod identity
+        description: Authenticate scalers with the workload identity of the KEDA operator
+        yaml: |
+          apiVersion: keda.sh/v1alpha1
+          kind: ClusterTriggerAuthentication
+          metadata:
+            name: ${name:cluster-auth}
+          spec:
+            podIdentity:
+              provider: ${provider:aws}
+
+  # A HorizontalPodAutoscaler that KEDA creates for a ScaledObject.
+  autoscaling/HorizontalPodAutoscaler:
+    variables:
+      scaledObject: >-
+        object.metadata.?ownerReferences.orValue([]).filter(o, o.kind == "ScaledObject" &&
+          o.?apiVersion.orValue("").startsWith("keda.sh/")).map(o, string(o.name))
+    panel:
+      sections:
+        - title: KEDA
+          icon: auto_awesome
+          placement: top
+          when: size(variables.scaledObject) > 0
+          blocks:
+            - type: message
+              severity: info
+              text: '"Managed by KEDA: edit the ScaledObject; changes here are overwritten."'
+            - type: fields
+              items:
+                - label: ScaledObject
+                  value: variables.scaledObject[0]
+                  link: ref("keda.sh", "ScaledObject", variables.scaledObject[0])
+
+  # The kind is spelled out per entry: the inspected object may not carry it.
+  apps/Deployment:
+    related:
+      scaledObjects:
+        kind: keda.sh/ScaledObject
+        filter: >-
+          item.spec.scaleTargetRef.name == object.metadata.name &&
+          item.spec.scaleTargetRef.?kind.orValue("Deployment") == "Deployment"
+    panel: &workloadPanel
+      sections:
+        - title: KEDA
+          icon: auto_awesome
+          after: status
+          when: size(related.scaledObjects) > 0
+          blocks:
+            - type: table
+              rows: related.scaledObjects
+              columns:
+                - name: ScaledObject
+                  value: item.metadata.name
+                  link: ref(item)
+                - name: Ready
+                  type: status
+                  value: >-
+                    item.metadata.?annotations[?"autoscaling.keda.sh/paused"].orValue("") == "true" ||
+                    item.metadata.?annotations[?"autoscaling.keda.sh/paused-replicas"].hasValue() ||
+                    conditionTrue(item, "Paused") ? "Paused" :
+                    conditionTrue(item, "Ready") ? "Ready" : string(condition(item, "Ready").?reason.orValue("Pending"))
+                - name: Replicas
+                  value: 'string(item.spec.?minReplicaCount.orValue(0)) + "–" + string(item.spec.?maxReplicaCount.orValue(100))'
+                - name: Triggers
+                  value: item.spec.?triggers.orValue([]).map(t, string(t.type)).distinct().join(", ")
+                - name: Paused
+                  type: bool
+                  value: >-
+                    item.metadata.?annotations[?"autoscaling.keda.sh/paused"].orValue("") == "true" ||
+                    item.metadata.?annotations[?"autoscaling.keda.sh/paused-replicas"].hasValue() ||
+                    conditionTrue(item, "Paused")
+  apps/StatefulSet:
+    related:
+      scaledObjects:
+        kind: keda.sh/ScaledObject
+        filter: >-
+          item.spec.scaleTargetRef.name == object.metadata.name &&
+          item.spec.scaleTargetRef.?kind.orValue("Deployment") == "StatefulSet"
+    panel: *workloadPanel

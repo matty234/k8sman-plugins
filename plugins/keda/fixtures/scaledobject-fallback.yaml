@@ -1,0 +1,42 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker
+  namespace: shop
+  creationTimestamp: "2025-09-01T00:00:00Z"
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: StatefulSet
+    name: worker
+  fallback:
+    failureThreshold: 3
+    replicas: 5
+  triggers:
+    - type: kafka
+      authenticationRef:
+        name: kafka-auth
+        kind: ClusterTriggerAuthentication
+      metadata:
+        bootstrapServers: kafka.messaging.svc:9092
+        consumerGroup: worker
+        topic: events
+        lagThreshold: "50"
+status:
+  hpaName: keda-hpa-worker
+  health:
+    s0-kafka-events:
+      numberOfFailures: 6
+      status: Failing
+  conditions:
+    - {type: Ready, status: "True", reason: ScaledObjectReady, message: ScaledObject is defined correctly and is ready for scaling, lastTransitionTime: "2025-09-01T00:00:10Z"}
+    - {type: Active, status: Unknown, reason: UnknownState, message: Scaling is not performed because the scalers are failing, lastTransitionTime: "2025-12-31T22:00:00Z"}
+    - {type: Fallback, status: "True", reason: FallbackExists, message: At least one trigger is falling back on this scaled object, lastTransitionTime: "2025-12-31T22:00:00Z"}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: worker
+  namespace: shop
+spec:
+  replicas: 5

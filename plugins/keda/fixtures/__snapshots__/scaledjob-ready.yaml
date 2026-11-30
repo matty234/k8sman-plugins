@@ -1,0 +1,137 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: keda.sh/ScaledJob shop/thumbnails
+columns:
+  - name: Ready
+    value: Ready
+  - name: Min
+    value: 0
+  - name: Max
+    value: 10
+  - name: Strategy
+    value: accurate
+  - name: Triggers
+    value: rabbitmq
+  - name: Paused
+    value: false
+panel:
+  refresh: 5
+  sections:
+    - badge:
+        severity: ok
+        text: Ready
+      blocks:
+        - items:
+            - label: Strategy
+              type: text
+              value: accurate
+            - label: Min replicas
+              type: number
+              value: 0
+            - label: Max replicas
+              type: number
+              value: 10
+            - label: Polling interval
+              type: text
+              value: 30s
+            - label: Successful Jobs kept
+              type: number
+              value: 5
+            - label: Failed Jobs kept
+              type: number
+              value: 5
+            - label: Last active
+              type: age
+              value: "2025-12-31T23:58:00Z"
+          type: fields
+      icon: schedule
+      title: Scaling
+    - blocks:
+        - columns:
+            - name: Name
+              type: text
+            - name: Status
+              type: status
+            - name: Started
+              type: age
+            - name: Age
+              type: age
+          limit: 10
+          rows:
+            - - link:
+                  group: batch
+                  kind: Job
+                  name: thumbnails-abcde
+                  namespace: shop
+                value: thumbnails-abcde
+              - value: Running
+              - value: "2025-12-31T23:58:02Z"
+              - value: "2025-12-31T23:58:00Z"
+            - - link:
+                  group: batch
+                  kind: Job
+                  name: thumbnails-fghij
+                  namespace: shop
+                value: thumbnails-fghij
+              - value: Complete
+              - value: "2025-12-31T23:30:01Z"
+              - value: "2025-12-31T23:30:00Z"
+          total: 2
+          type: table
+      icon: history
+      summary: "2"
+      title: Jobs
+    - blocks:
+        - columns:
+            - name: Type
+              type: text
+            - name: Name
+              type: text
+            - name: Metric type
+              type: text
+            - name: Authentication
+              type: text
+            - detail: true
+              name: Metadata
+              type: code
+          limit: 20
+          rows:
+            - - value: rabbitmq
+              - value: null
+              - value: null
+              - link:
+                  group: keda.sh
+                  kind: TriggerAuthentication
+                  name: rabbitmq-auth
+                  namespace: shop
+                value: rabbitmq-auth
+              - value: |-
+                  mode: QueueLength
+                  queueName: images
+                  value: "5"
+          total: 1
+          type: table
+      icon: bolt
+      summary: "1"
+      title: Triggers
+    - blocks:
+        - conditions:
+            - lastTransitionTime: "2025-09-01T00:00:10Z"
+              message: ScaledJob is defined correctly and is ready to scaling
+              reason: ScaledJobReady
+              status: "True"
+              type: Ready
+          type: conditions
+      title: Conditions
+actions:
+  - body:
+      metadata:
+        annotations:
+          autoscaling.keda.sh/paused: "true"
+    dangerous: false
+    icon: stop
+    id: pause
+    label: Pause
+    message: KEDA stops creating Jobs for this ScaledJob. Running Jobs finish.
+    patchType: merge
+    type: patch
+status: 'ScaledJobs: 1 · not ready: 0 · paused: 0'

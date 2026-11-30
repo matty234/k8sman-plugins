@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: shop
+  creationTimestamp: "2025-09-01T00:00:00Z"
+spec:
+  replicas: 6
+  selector:
+    matchLabels: {app: web}
+  template:
+    metadata:
+      labels: {app: web}
+    spec:
+      containers:
+        - {name: web, image: example/web:2.1}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: web
+  namespace: shop
+spec:
+  scaleTargetRef:
+    name: web
+  minReplicaCount: 2
+  maxReplicaCount: 20
+  triggers:
+    - {type: prometheus, metadata: {query: x, threshold: "100"}}
+    - {type: cpu, metadata: {value: "70"}}
+status:
+  conditions:
+    - {type: Ready, status: "True", reason: ScaledObjectReady}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker
+  namespace: shop
+spec:
+  scaleTargetRef:
+    kind: StatefulSet
+    name: web
+  triggers:
+    - {type: cron, metadata: {}}
