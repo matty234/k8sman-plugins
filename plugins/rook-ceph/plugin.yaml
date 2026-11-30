@@ -16,7 +16,7 @@ version: 1.0.0
 description: Ceph cluster health and capacity, pools, filesystems, object stores and bucket claims for Rook, with related Pods and StorageClasses, alerts and optional Prometheus numbers.
 authors: [k8sman community]
 homepage: https://rook.io/docs/rook/latest-release/CRDs/Cluster/ceph-cluster-crd/
-minAppVersion: "0.2.17"
+minAppVersion: "0.2.22"
 
 permissions:
   read:

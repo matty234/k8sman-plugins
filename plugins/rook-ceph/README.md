@@ -60,4 +60,4 @@ Pods, ConfigMaps and Secrets (Secrets only so that a claim's Secret is
 recognised; plugins never see Secret values), and queries Prometheus. It
 patches nothing.
 
-Needs k8sman 0.2.17 or later (templates).
+Needs k8sman 0.2.22 or later (templates).
