@@ -1,0 +1,101 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: autoscaling.k8s.io/VerticalPodAutoscaler shop/worker
+columns:
+  - name: Target
+    value: StatefulSet/worker
+  - name: Mode
+    value: Auto
+  - name: Provided
+    value: NoPodsMatched
+  - name: Recommended
+    value: ""
+panel:
+  refresh: 5
+  sections:
+    - badge:
+        severity: ok
+        text: Auto
+      blocks:
+        - severity: warning
+          text: No pods match this VPA object
+          title: No Pods matched
+          type: message
+        - severity: warning
+          text: No pods match this VPA object
+          title: NoPodsMatched
+          type: message
+        - severity: info
+          text: The target StatefulSet/worker was not found in this namespace.
+          type: message
+        - items:
+            - label: Target
+              link:
+                group: apps
+                kind: StatefulSet
+                name: worker
+                namespace: shop
+              type: text
+              value: StatefulSet/worker
+            - label: Update mode
+              severity: ok
+              type: status
+              value: Auto
+            - label: Recommendation provided
+              severity: warning
+              type: status
+              value: "False"
+          type: fields
+      icon: tune
+      summary: No recommendation yet
+      title: Vertical autoscaling
+    - blocks:
+        - conditions:
+            - lastTransitionTime: "2025-12-30T00:00:10Z"
+              message: No pods match this VPA object
+              reason: NoPodsMatched
+              status: "False"
+              type: RecommendationProvided
+            - lastTransitionTime: "2025-12-30T00:00:10Z"
+              message: No pods match this VPA object
+              reason: NoPodsMatched
+              status: "True"
+              type: NoPodsMatched
+          type: conditions
+      collapsed: true
+      icon: fact_check
+      title: Conditions
+actions:
+  - body:
+      spec:
+        updatePolicy:
+          updateMode: Auto
+    dangerous: false
+    icon: tune
+    id: set-mode
+    inputs:
+      - default: Auto
+        label: Update mode
+        name: mode
+        options:
+          - "Off"
+          - Initial
+          - Recreate
+          - InPlaceOrRecreate
+          - Auto
+        type: enum
+    label: Set update mode…
+    message: Changes spec.updatePolicy.updateMode. Off only records recommendations. Initial applies them to new Pods. Recreate and Auto may evict running Pods to apply them; InPlaceOrRecreate resizes in place when it can, and evicts when it can't.
+    patchType: merge
+    type: patch
+alerts:
+  - id: no-recommendation
+    message: 'No recommendation yet: NoPodsMatched (No pods match this VPA object)'
+    section: workloads
+    severity: warning
+    since: "2025-12-30T00:00:10Z"
+  - id: config
+    message: 'NoPodsMatched: No pods match this VPA object'
+    section: workloads
+    severity: warning
+    since: "2025-12-30T00:00:10Z"
+status: 'VPAs: 1 · without recommendations: 1 · low confidence: 0 · misconfigured: 1 · recommend only (Off): 0 (warning)'

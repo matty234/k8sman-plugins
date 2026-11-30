@@ -8,7 +8,7 @@ Kubernetes CRD, with no code. Browse them at
 
 Included: `karpenter`, `flux`, `crossplane`, `cloudnative-pg`,
 `external-secrets`, `cert-manager`, `kyverno` (these three were bundled
-with k8sman up to 0.2.16), `kubevirt`, `keda` and `hpa`.
+with k8sman up to 0.2.16), `kubevirt`, `keda`, `hpa` and `vpa`.
 
 ## Submitting a plugin
 
