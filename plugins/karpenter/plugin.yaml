@@ -1,35 +1,64 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/matty234/k8sman/main/schema/plugin.v1.json
 #
-# Karpenter (karpenter.sh): NodePools and NodeClaims, read-only.
+# Karpenter (karpenter.sh): NodePools, NodeClaims and EC2NodeClasses, plus a
+# section on Nodes that Karpenter launched. Read-only.
 # Without a cluster: k8sman-server plugin test plugins/karpenter
 apiVersion: k8sman.dev/v1
 id: karpenter
 name: Karpenter
-version: 1.0.0
-description: Readiness, node counts and limits for Karpenter NodePools, and launch state for NodeClaims, with alerts for NodeClaims that never become ready.
+version: 1.1.0
+description: Karpenter NodePools (limits, claims, disruption), NodeClaims (expiry, drift), EC2NodeClasses and a Karpenter section on Nodes. Alerts for not ready, drifted and near-limit. Read-only.
 authors: [k8sman community]
 homepage: https://karpenter.sh
-minAppVersion: "0.2.15"
+minAppVersion: "0.2.17"
 
 permissions:
   read:
     - karpenter.sh/NodePool
     - karpenter.sh/NodeClaim
+    - karpenter.k8s.aws/EC2NodeClass
+    - /Node
 
 nav:
   title: Karpenter
   kinds:
     - karpenter.sh/NodePool
     - karpenter.sh/NodeClaim
+    - karpenter.k8s.aws/EC2NodeClass
 
 kinds:
   karpenter.sh/NodePool:
     icon: layers
     variables:
       ready: condition(object, "Ready")
+      cpuLimit: object.spec.?limits.?cpu
+      memLimit: object.spec.?limits.?memory
+      cpuUsed: object.?status.?resources.?cpu.orValue("0")
+      memUsed: object.?status.?resources.?memory.orValue("0")
+      # Fraction of each limit in use (0 without a limit).
+      cpuFrac: >-
+        variables.cpuLimit.hasValue()
+          ? quantity(string(variables.cpuUsed)).asApproximateFloat()
+            / quantity(string(variables.cpuLimit.value())).asApproximateFloat()
+          : 0.0
+      memFrac: >-
+        variables.memLimit.hasValue()
+          ? quantity(string(variables.memUsed)).asApproximateFloat()
+            / quantity(string(variables.memLimit.value())).asApproximateFloat()
+          : 0.0
+      near: >-
+        [variables.cpuFrac >= 0.9 ? "CPU " + string(variables.cpuUsed) + " of " + string(variables.cpuLimit.value()) : "",
+         variables.memFrac >= 0.9 ? "memory " + string(variables.memUsed) + " of " + string(variables.memLimit.value()) : ""]
+          .filter(s, s != "")
       limits: >-
         object.spec.?limits.orValue({}).map(k, k).sort()
           .map(k, k + "=" + string(object.spec.limits[k])).join(", ")
+      requirements: object.spec.template.spec.?requirements.orValue([])
+      budgets: object.spec.?disruption.?budgets.orValue([])
+    related:
+      claims:
+        kind: karpenter.sh/NodeClaim
+        selector: '{"karpenter.sh/nodepool": object.metadata.name}'
     columns:
       - name: Ready
         type: status
@@ -41,6 +70,14 @@ kinds:
         value: variables.limits
       - name: Consolidation
         value: object.spec.?disruption.?consolidationPolicy
+      - name: Weight
+        type: number
+        value: object.spec.?weight
+      - name: CPU used
+        type: percent
+        description: CPU in use as a percent of the CPU limit. Empty without a limit.
+        value: >-
+          variables.cpuLimit.hasValue() ? dyn(100.0 * variables.cpuFrac) : dyn(null)
     panel:
       generic: collapse
       sections:
@@ -52,6 +89,18 @@ kinds:
               when: variables.ready.hasValue() && !conditionTrue(object, "Ready")
               title: string(variables.ready.value().?reason.orValue("Not ready"))
               text: string(variables.ready.value().?message.orValue(""))
+            - type: bar
+              label: CPU in use
+              when: variables.cpuLimit.hasValue()
+              value: quantity(string(variables.cpuUsed)).asApproximateFloat()
+              max: quantity(string(variables.cpuLimit.value())).asApproximateFloat()
+              format: quantity
+            - type: bar
+              label: Memory in use
+              when: variables.memLimit.hasValue()
+              value: quantity(string(variables.memUsed)).asApproximateFloat()
+              max: quantity(string(variables.memLimit.value())).asApproximateFloat()
+              format: quantity
             - type: fields
               items:
                 - label: Nodes
@@ -66,11 +115,100 @@ kinds:
                   when: variables.limits != ""
                 - label: Node class
                   value: object.spec.template.spec.?nodeClassRef.?name
+                  link: >-
+                    ref(object.spec.template.spec.nodeClassRef.?group.orValue("karpenter.k8s.aws"),
+                        object.spec.template.spec.nodeClassRef.?kind.orValue("EC2NodeClass"),
+                        string(object.spec.template.spec.nodeClassRef.name))
+                  when: object.spec.template.spec.?nodeClassRef.?name.hasValue()
+                - label: Weight
+                  type: number
+                  value: object.spec.?weight
                 - label: Consolidation
                   value: object.spec.?disruption.?consolidationPolicy
                 - label: Consolidate after
                   value: object.spec.?disruption.?consolidateAfter
             - type: conditions
+        - title: Node claims
+          icon: memory
+          summary: string(size(related.claims))
+          blocks:
+            - type: table
+              rows: related.claims
+              sortBy: Created
+              descending: true
+              empty: No node claims.
+              columns:
+                - name: Name
+                  value: item.metadata.name
+                  link: ref(item)
+                - name: Node
+                  value: item.?status.?nodeName
+                  link: 'item.?status.?nodeName.hasValue() ? ref("", "Node", string(item.status.nodeName)) : dyn(null)'
+                - name: Type
+                  value: item.metadata.?labels[?"node.kubernetes.io/instance-type"]
+                - name: Capacity
+                  value: item.metadata.?labels[?"karpenter.sh/capacity-type"]
+                - name: Zone
+                  value: item.metadata.?labels[?"topology.kubernetes.io/zone"]
+                - name: Ready
+                  type: status
+                  value: 'conditionTrue(item, "Ready") ? "Ready" : "Not ready"'
+                - name: Created
+                  type: age
+                  value: item.metadata.creationTimestamp
+        - title: Disruption
+          icon: tune
+          when: object.spec.?disruption.hasValue() || object.spec.template.spec.?expireAfter.hasValue()
+          blocks:
+            - type: fields
+              items:
+                - label: Policy
+                  value: object.spec.?disruption.?consolidationPolicy
+                - label: Consolidate after
+                  value: object.spec.?disruption.?consolidateAfter
+                - label: Expire after
+                  value: object.spec.template.spec.?expireAfter
+                - label: Termination grace period
+                  value: object.spec.template.spec.?terminationGracePeriod
+            - type: table
+              when: size(variables.budgets) > 0
+              rows: variables.budgets
+              columns:
+                - name: Nodes
+                  value: item.?nodes.orValue("10%")
+                - name: Reasons
+                  value: item.?reasons.orValue([]).join(", ")
+                - name: Schedule
+                  value: item.?schedule
+                  mono: true
+                - name: Duration
+                  value: item.?duration
+        - title: Requirements
+          icon: tune
+          when: size(variables.requirements) > 0
+          summary: string(size(variables.requirements))
+          blocks:
+            - type: table
+              rows: variables.requirements
+              columns:
+                - name: Key
+                  value: item.key
+                  mono: true
+                - name: Operator
+                  value: item.operator
+                - name: Values
+                  value: item.?values.orValue([]).join(", ")
+                - name: Min values
+                  type: number
+                  value: item.?minValues
+        - title: Taints
+          icon: warning
+          when: object.spec.template.spec.?taints.orValue([]).size() > 0
+          blocks:
+            - type: chips
+              items: >-
+                object.spec.template.spec.taints.map(t,
+                  t.key + (t.?value.orValue("") != "" ? "=" + string(t.value) : "") + ":" + t.effect)
     alerts:
       - id: nodepool-not-ready
         label: NodePools not ready
@@ -78,6 +216,79 @@ kinds:
         when: variables.ready.hasValue() && !conditionTrue(object, "Ready")
         message: string(variables.ready.value().?message.orValue("Not ready"))
         since: variables.ready.value().?lastTransitionTime.orValue(object.metadata.creationTimestamp)
+      - id: nodepool-near-limit
+        label: NodePools near their limit
+        severity: warning
+        section: nodes
+        when: size(variables.near) > 0
+        message: '"Using " + variables.near.join(" and ") + " (90% or more of the limit)"'
+    templates:
+      - name: General purpose (AWS)
+        description: On-demand and spot, amd64, one EC2NodeClass, a 10% disruption budget
+        yaml: |
+          apiVersion: karpenter.sh/v1
+          kind: NodePool
+          metadata:
+            name: ${name:general}
+          spec:
+            template:
+              spec:
+                nodeClassRef:
+                  group: karpenter.k8s.aws
+                  kind: EC2NodeClass
+                  name: ${nodeClass:default}
+                requirements:
+                  - key: kubernetes.io/arch
+                    operator: In
+                    values: ["amd64"]
+                  - key: karpenter.sh/capacity-type
+                    operator: In
+                    values: ["on-demand", "spot"]
+                  - key: karpenter.k8s.aws/instance-category
+                    operator: In
+                    values: ["c", "m", "r"]
+                  - key: karpenter.k8s.aws/instance-generation
+                    operator: Gt
+                    values: ["2"]
+                expireAfter: 720h
+            limits:
+              cpu: ${cpuLimit:1000}
+            disruption:
+              consolidationPolicy: WhenEmptyOrUnderutilized
+              consolidateAfter: 1m
+              budgets:
+                - nodes: 10%
+      - name: GPU (AWS, tainted)
+        description: On-demand NVIDIA GPU nodes that only take pods that tolerate the taint
+        yaml: |
+          apiVersion: karpenter.sh/v1
+          kind: NodePool
+          metadata:
+            name: ${name:gpu}
+          spec:
+            template:
+              spec:
+                nodeClassRef:
+                  group: karpenter.k8s.aws
+                  kind: EC2NodeClass
+                  name: ${nodeClass:default}
+                taints:
+                  - key: nvidia.com/gpu
+                    value: "true"
+                    effect: NoSchedule
+                requirements:
+                  - key: karpenter.sh/capacity-type
+                    operator: In
+                    values: ["on-demand"]
+                  - key: karpenter.k8s.aws/instance-gpu-manufacturer
+                    operator: In
+                    values: ["nvidia"]
+                expireAfter: 720h
+            limits:
+              nvidia.com/gpu: ${gpuLimit:8}
+            disruption:
+              consolidationPolicy: WhenEmpty
+              consolidateAfter: 10m
     status:
       label: NodePools
       counts:
@@ -92,6 +303,18 @@ kinds:
       pool: object.metadata.?labels[?"karpenter.sh/nodepool"].orValue("")
       # A claim gets a few minutes to launch, register and initialize.
       stuck: '!conditionTrue(object, "Ready") && age(object.metadata.creationTimestamp) >= duration("15m")'
+      drifted: condition(object, "Drifted")
+      isDrifted: conditionTrue(object, "Drifted")
+      # "Never", or a Go duration such as 720h.
+      expireAfter: object.spec.?expireAfter.orValue("Never")
+      expires: >-
+        variables.expireAfter != "Never"
+          ? dyn(timestamp(object.metadata.creationTimestamp) + duration(string(variables.expireAfter)))
+          : dyn(null)
+      disruption: >-
+        variables.isDrifted
+          ? "Drifted" + (variables.drifted.?reason.orValue("") != "" ? " (" + string(variables.drifted.value().reason) + ")" : "")
+          : conditionTrue(object, "Consolidatable") ? "Consolidatable" : ""
     columns:
       - name: Ready
         type: status
@@ -104,6 +327,10 @@ kinds:
         value: object.metadata.?labels[?"node.kubernetes.io/instance-type"]
       - name: Capacity
         value: object.metadata.?labels[?"karpenter.sh/capacity-type"]
+      - name: Expires
+        type: until
+        description: When Karpenter replaces the node (creation time plus expireAfter). Empty when it never expires.
+        value: variables.expires
     panel:
       generic: collapse
       sections:
@@ -120,6 +347,12 @@ kinds:
                 - text: 'conditionTrue(object, "Launched") ? "Launched" : "Not launched"'
                 - text: 'conditionTrue(object, "Registered") ? "Registered" : "Not registered"'
                 - text: 'conditionTrue(object, "Initialized") ? "Initialized" : "Not initialized"'
+                - text: '"Drifted"'
+                  severity: '"warning"'
+                  when: variables.isDrifted
+                - text: '"Consolidatable"'
+                  severity: '"info"'
+                  when: conditionTrue(object, "Consolidatable")
             - type: fields
               items:
                 - label: Node
@@ -138,7 +371,35 @@ kinds:
                   value: object.metadata.?labels[?"topology.kubernetes.io/zone"]
                 - label: Node class
                   value: object.spec.?nodeClassRef.?name
+                - label: Disruption
+                  value: variables.disruption
+                  severity: 'variables.isDrifted ? "warning" : "info"'
+                - label: Expires
+                  type: until
+                  value: variables.expires
+                - label: Provider ID
+                  value: object.?status.?providerID
+                  mono: true
+                  copy: true
+                - label: Image ID
+                  value: object.?status.?imageID
+                  mono: true
             - type: conditions
+        - title: Resources
+          icon: memory
+          when: object.?status.?capacity.hasValue()
+          blocks:
+            - type: table
+              rows: '["cpu", "memory", "pods", "ephemeral-storage"]'
+              columns:
+                - name: Resource
+                  value: item
+                - name: Capacity
+                  type: quantity
+                  value: object.status.?capacity[?item]
+                - name: Allocatable
+                  type: quantity
+                  value: object.status.?allocatable[?item]
     alerts:
       - id: nodeclaim-not-ready
         label: NodeClaims not ready
@@ -146,9 +407,178 @@ kinds:
         when: variables.stuck
         message: string(variables.ready.?message.orValue("Not ready"))
         since: variables.ready.?lastTransitionTime.orValue(object.metadata.creationTimestamp)
+      - id: nodeclaim-drifted
+        label: NodeClaims drifted for over an hour
+        severity: info
+        section: nodes
+        when: >-
+          variables.isDrifted && variables.drifted.hasValue() &&
+          age(variables.drifted.value().?lastTransitionTime.orValue(object.metadata.creationTimestamp)) >= duration("1h")
+        message: '"Drifted from its NodePool or node class" + (variables.drifted.?reason.orValue("") != "" ? ": " + string(variables.drifted.value().reason) : "")'
+        since: variables.drifted.value().?lastTransitionTime.orValue(object.metadata.creationTimestamp)
     status:
       label: NodeClaims
       counts:
         - label: not ready
           severity: warning
           when: '!conditionTrue(object, "Ready") && age(object.metadata.creationTimestamp) >= duration("15m")'
+
+  /Node:
+    related:
+      claims:
+        kind: karpenter.sh/NodeClaim
+        when: object.metadata.?labels[?"karpenter.sh/nodepool"].hasValue()
+        selector: '{"karpenter.sh/nodepool": object.metadata.labels["karpenter.sh/nodepool"]}'
+        filter: item.?status.?nodeName.orValue("") == object.metadata.name
+    panel:
+      sections:
+        - title: Karpenter
+          icon: layers
+          after: overview
+          when: object.metadata.?labels[?"karpenter.sh/nodepool"].hasValue()
+          blocks:
+            - type: fields
+              items:
+                - label: NodePool
+                  value: object.metadata.?labels[?"karpenter.sh/nodepool"]
+                  link: ref("karpenter.sh", "NodePool", string(object.metadata.labels["karpenter.sh/nodepool"]))
+                - label: NodeClaim
+                  value: related.claims[0].metadata.name
+                  link: ref(related.claims[0])
+                  when: size(related.claims) > 0
+                - label: Capacity type
+                  value: object.metadata.?labels[?"karpenter.sh/capacity-type"]
+                - label: Instance type
+                  value: object.metadata.?labels[?"node.kubernetes.io/instance-type"]
+                - label: Zone
+                  value: object.metadata.?labels[?"topology.kubernetes.io/zone"]
+                - label: Do not disrupt
+                  value: object.metadata.?annotations[?"karpenter.sh/do-not-disrupt"]
+                  severity: '"warning"'
+                - label: Disruption
+                  value: >-
+                    conditionTrue(related.claims[0], "Drifted") ? "Drifted" :
+                    conditionTrue(related.claims[0], "Consolidatable") ? "Consolidatable" : ""
+                  severity: 'conditionTrue(related.claims[0], "Drifted") ? "warning" : "info"'
+                  when: size(related.claims) > 0
+
+  karpenter.k8s.aws/EC2NodeClass:
+    icon: cloud
+    variables:
+      ready: condition(object, "Ready")
+      notReady: condition(object, "Ready").hasValue() && !conditionTrue(object, "Ready")
+      ami: >-
+        object.spec.?amiSelectorTerms.orValue([])
+          .map(t, string(t.?alias.orValue(t.?id.orValue(t.?name.orValue("tags")))))
+          .join(", ")
+      role: object.spec.?role.orValue(object.spec.?instanceProfile.orValue(""))
+    columns:
+      - name: Ready
+        type: status
+        value: 'conditionTrue(object, "Ready") ? "Ready" : string(variables.ready.?reason.orValue("Pending"))'
+      - name: AMI
+        value: 'variables.ami != "" ? variables.ami : object.spec.?amiFamily.orValue("")'
+      - name: Role
+        value: variables.role
+    panel:
+      generic: collapse
+      sections:
+        - title: EC2NodeClass
+          icon: cloud
+          blocks:
+            - type: message
+              severity: warning
+              when: variables.notReady
+              title: string(variables.ready.value().?reason.orValue("Not ready"))
+              text: string(variables.ready.value().?message.orValue(""))
+            - type: fields
+              items:
+                - label: Role
+                  value: object.spec.?role
+                - label: Instance profile
+                  value: object.spec.?instanceProfile
+                - label: AMI family
+                  value: object.spec.?amiFamily
+                - label: AMI
+                  value: variables.ami
+                - label: Resolved profile
+                  value: object.?status.?instanceProfile
+        - title: AMIs
+          icon: storage
+          when: object.?status.?amis.orValue([]).size() > 0
+          summary: string(size(object.status.amis))
+          blocks:
+            - type: table
+              rows: object.status.amis
+              columns:
+                - name: ID
+                  value: item.id
+                  mono: true
+                - name: Name
+                  value: item.?name
+        - title: Subnets
+          icon: dns
+          when: object.?status.?subnets.orValue([]).size() > 0
+          summary: string(size(object.status.subnets))
+          blocks:
+            - type: table
+              rows: object.status.subnets
+              columns:
+                - name: ID
+                  value: item.id
+                  mono: true
+                - name: Zone
+                  value: item.?zone
+        - title: Security groups
+          icon: lock
+          when: object.?status.?securityGroups.orValue([]).size() > 0
+          summary: string(size(object.status.securityGroups))
+          blocks:
+            - type: table
+              rows: object.status.securityGroups
+              columns:
+                - name: ID
+                  value: item.id
+                  mono: true
+                - name: Name
+                  value: item.?name
+        - title: Tags
+          icon: link
+          when: object.spec.?tags.orValue({}).size() > 0
+          blocks:
+            - type: chips
+              items: object.spec.tags
+        - title: Conditions
+          blocks:
+            - type: conditions
+    alerts:
+      - id: ec2nodeclass-not-ready
+        label: EC2NodeClasses not ready
+        severity: warning
+        when: variables.notReady
+        message: string(variables.ready.value().?message.orValue("Not ready"))
+        since: variables.ready.value().?lastTransitionTime.orValue(object.metadata.creationTimestamp)
+    templates:
+      - name: AL2023 with discovery tags
+        description: Latest Amazon Linux 2023 AMI, subnets and security groups found by tag
+        yaml: |
+          apiVersion: karpenter.k8s.aws/v1
+          kind: EC2NodeClass
+          metadata:
+            name: ${name:default}
+          spec:
+            amiSelectorTerms:
+              - alias: al2023@latest
+            role: ${role}
+            subnetSelectorTerms:
+              - tags:
+                  karpenter.sh/discovery: ${cluster}
+            securityGroupSelectorTerms:
+              - tags:
+                  karpenter.sh/discovery: ${cluster}
+    status:
+      label: EC2NodeClasses
+      counts:
+        - label: not ready
+          severity: warning
+          when: condition(object, "Ready").hasValue() && !conditionTrue(object, "Ready")

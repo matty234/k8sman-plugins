@@ -1,0 +1,93 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: karpenter.k8s.aws/EC2NodeClass default
+columns:
+  - name: Ready
+    value: Ready
+  - name: AMI
+    value: al2023@latest
+  - name: Role
+    value: KarpenterNodeRole-demo
+panel:
+  sections:
+    - blocks:
+        - items:
+            - label: Role
+              type: text
+              value: KarpenterNodeRole-demo
+            - label: AMI
+              type: text
+              value: al2023@latest
+            - label: Resolved profile
+              type: text
+              value: demo_1234567890
+          type: fields
+      icon: cloud
+      title: EC2NodeClass
+    - blocks:
+        - columns:
+            - mono: true
+              name: ID
+              type: text
+            - name: Name
+              type: text
+          limit: 20
+          rows:
+            - - value: ami-0aaa111122223333
+              - value: amazon-eks-node-al2023-x86_64-standard-1.31-v20251201
+          total: 1
+          type: table
+      icon: storage
+      summary: "1"
+      title: AMIs
+    - blocks:
+        - columns:
+            - mono: true
+              name: ID
+              type: text
+            - name: Zone
+              type: text
+          limit: 20
+          rows:
+            - - value: subnet-0a1
+              - value: us-east-1a
+            - - value: subnet-0b2
+              - value: us-east-1b
+          total: 2
+          type: table
+      icon: dns
+      summary: "2"
+      title: Subnets
+    - blocks:
+        - columns:
+            - mono: true
+              name: ID
+              type: text
+            - name: Name
+              type: text
+          limit: 20
+          rows:
+            - - value: sg-0123
+              - value: eks-cluster-sg-demo
+          total: 1
+          type: table
+      icon: lock
+      summary: "1"
+      title: Security groups
+    - blocks:
+        - items:
+            env: demo
+            team: platform
+          type: chips
+      icon: link
+      title: Tags
+    - blocks:
+        - conditions:
+            - status: "True"
+              type: AMIsReady
+            - lastTransitionTime: "2025-06-01T00:01:00Z"
+              reason: Ready
+              status: "True"
+              type: Ready
+          type: conditions
+      title: Conditions
+status: 'EC2NodeClasses: 1 · not ready: 0'

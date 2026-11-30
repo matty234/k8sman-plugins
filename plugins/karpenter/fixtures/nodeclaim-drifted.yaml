@@ -1,0 +1,28 @@
+apiVersion: karpenter.sh/v1
+kind: NodeClaim
+metadata:
+  name: general-pqrst
+  uid: 11111111-0000-0000-0000-000000000005
+  creationTimestamp: "2025-12-20T10:00:00Z"
+  labels:
+    karpenter.sh/nodepool: general
+    karpenter.sh/capacity-type: on-demand
+    node.kubernetes.io/instance-type: m6i.large
+    topology.kubernetes.io/zone: us-east-1b
+spec:
+  expireAfter: Never
+  nodeClassRef:
+    group: karpenter.k8s.aws
+    kind: EC2NodeClass
+    name: default
+status:
+  nodeName: ip-10-0-2-20.ec2.internal
+  conditions:
+    - {type: Launched, status: "True"}
+    - {type: Registered, status: "True"}
+    - {type: Initialized, status: "True"}
+    - {type: Ready, status: "True", reason: Ready}
+    - type: Drifted
+      status: "True"
+      reason: AMIDrift
+      lastTransitionTime: "2025-12-31T20:00:00Z"

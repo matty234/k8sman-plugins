@@ -11,9 +11,30 @@ spec:
         group: karpenter.k8s.aws
         kind: EC2NodeClass
         name: default
+      expireAfter: 720h
+      terminationGracePeriod: 48h
+      taints:
+        - key: dedicated
+          value: batch
+          effect: NoSchedule
+      requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: [on-demand, spot]
+        - key: karpenter.k8s.aws/instance-cpu
+          operator: Gt
+          values: ["3"]
+          minValues: 2
+  weight: 10
   disruption:
     consolidationPolicy: WhenEmptyOrUnderutilized
     consolidateAfter: 1m
+    budgets:
+      - nodes: 10%
+      - nodes: "0"
+        reasons: [Drifted, Underutilized]
+        schedule: "0 9 * * mon-fri"
+        duration: 8h
   limits:
     memory: 2000Gi
     cpu: "1000"
@@ -27,3 +48,33 @@ status:
       status: "True"
       reason: Ready
       lastTransitionTime: "2025-06-01T00:01:00Z"
+---
+apiVersion: karpenter.sh/v1
+kind: NodeClaim
+metadata:
+  name: general-abcde
+  creationTimestamp: "2025-12-31T10:00:00Z"
+  labels:
+    karpenter.sh/nodepool: general
+    karpenter.sh/capacity-type: spot
+    node.kubernetes.io/instance-type: m5.xlarge
+    topology.kubernetes.io/zone: us-east-1a
+status:
+  nodeName: ip-10-0-1-10.ec2.internal
+  conditions:
+    - {type: Ready, status: "True"}
+---
+apiVersion: karpenter.sh/v1
+kind: NodeClaim
+metadata:
+  name: general-klmno
+  creationTimestamp: "2025-12-31T23:50:00Z"
+  labels:
+    karpenter.sh/nodepool: general
+    karpenter.sh/capacity-type: on-demand
+    node.kubernetes.io/instance-type: c6i.2xlarge
+    topology.kubernetes.io/zone: us-east-1b
+status:
+  conditions:
+    - {type: Launched, status: "True"}
+    - {type: Ready, status: Unknown}

@@ -11,6 +11,8 @@ columns:
     value: null
   - name: Capacity
     value: null
+  - name: Expires
+    value: null
 panel:
   refresh: 30
   sections:

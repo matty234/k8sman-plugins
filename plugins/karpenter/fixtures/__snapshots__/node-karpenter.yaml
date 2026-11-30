@@ -1,0 +1,44 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: /Node ip-10-0-1-10.ec2.internal
+panel:
+  refresh: 5
+  sections:
+    - after: overview
+      blocks:
+        - items:
+            - label: NodePool
+              link:
+                group: karpenter.sh
+                kind: NodePool
+                name: general
+                namespace: ""
+              type: text
+              value: general
+            - label: NodeClaim
+              link:
+                group: karpenter.sh
+                kind: NodeClaim
+                name: general-abcde
+                namespace: ""
+              type: text
+              value: general-abcde
+            - label: Capacity type
+              type: text
+              value: spot
+            - label: Instance type
+              type: text
+              value: m5.xlarge
+            - label: Zone
+              type: text
+              value: us-east-1a
+            - label: Do not disrupt
+              severity: warning
+              type: text
+              value: "true"
+            - label: Disruption
+              severity: warning
+              type: text
+              value: Drifted
+          type: fields
+      icon: layers
+      title: Karpenter
