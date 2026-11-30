@@ -1,0 +1,29 @@
+# A store on a zone's pools: its own pool specs are empty, as Rook writes them.
+apiVersion: ceph.rook.io/v1
+kind: CephObjectStore
+metadata:
+  name: my-public
+  namespace: rook-ceph
+  creationTimestamp: "2025-06-01T11:00:00Z"
+spec:
+  dataPool:
+    erasureCoded: {codingChunks: 0, dataChunks: 0}
+    replicated: {size: 0}
+  metadataPool:
+    erasureCoded: {codingChunks: 0, dataChunks: 0}
+    replicated: {size: 0}
+  gateway:
+    port: 80
+    securePort: 443
+    instances: 2
+  zone:
+    name: my-zone
+status:
+  phase: Ready
+  endpoints:
+    insecure:
+      - http://rook-ceph-rgw-my-public.rook-ceph.svc:80
+    secure:
+      - https://rook-ceph-rgw-my-public.rook-ceph.svc:443
+  info:
+    endpoint: https://s3.example.com:443

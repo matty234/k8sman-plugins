@@ -1,0 +1,44 @@
+apiVersion: objectbucket.io/v1alpha1
+kind: ObjectBucketClaim
+metadata:
+  name: app-bucket
+  namespace: shop
+  creationTimestamp: "2025-09-01T00:00:00Z"
+spec:
+  generateBucketName: app-bkt
+  bucketName: app-bkt-7c1d2e3f
+  storageClassName: rook-ceph-bucket
+  objectBucketName: obc-shop-app-bucket
+  additionalConfig:
+    maxObjects: "1000"
+    maxSize: 2G
+status:
+  phase: Bound
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: rook-ceph-bucket
+provisioner: rook-ceph.ceph.rook.io/bucket
+parameters:
+  objectStoreName: my-store
+  objectStoreNamespace: rook-ceph
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-bucket
+  namespace: shop
+data:
+  BUCKET_HOST: ""
+  BUCKET_NAME: ""
+  BUCKET_PORT: ""
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: app-bucket
+  namespace: shop
+data:
+  AWS_ACCESS_KEY_ID: ""
+  AWS_SECRET_ACCESS_KEY: ""

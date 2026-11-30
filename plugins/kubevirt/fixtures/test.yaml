@@ -25,6 +25,25 @@ metrics:
     - {labels: {}, value: 45}
   'sum(rate(kubevirt_vmi_vcpu_wait_seconds_total{namespace="bioinformatics", name="kv-ubuntu-test"}[5m]))':
     - {labels: {}, value: 0.0125}
+# Chart range queries (k8sman 0.2.26), as for a 1h window (rateWindow 2m): a
+# few values each, ending at now. The gauges' charts draw the metrics above.
+ranges:
+  'sum(rate(kubevirt_vmi_cpu_usage_seconds_total{namespace="bioinformatics", name="kv-ubuntu-test"}[2m]))':
+    - {labels: {}, values: [0.2, 0.25, 0.9, 0.4, 0.35]}
+  'sum(rate(kubevirt_vmi_network_receive_bytes_total{namespace="bioinformatics", name="kv-ubuntu-test"}[2m]))':
+    - {labels: {}, values: [10240, 15360, 20480]}
+  'sum(rate(kubevirt_vmi_network_transmit_bytes_total{namespace="bioinformatics", name="kv-ubuntu-test"}[2m]))':
+    - {labels: {}, values: [4096, 5120, 5120]}
+  'sum(rate(kubevirt_vmi_storage_read_traffic_bytes_total{namespace="bioinformatics", name="kv-ubuntu-test"}[2m]))':
+    - {labels: {}, values: [1048576, 3145728]}
+  'sum(rate(kubevirt_vmi_storage_write_traffic_bytes_total{namespace="bioinformatics", name="kv-ubuntu-test"}[2m]))':
+    - {labels: {}, values: [20480, 20480]}
+  'sum(rate(kubevirt_vmi_storage_iops_read_total{namespace="bioinformatics", name="kv-ubuntu-test"}[2m]))':
+    - {labels: {}, values: [80, 120]}
+  'sum(rate(kubevirt_vmi_storage_iops_write_total{namespace="bioinformatics", name="kv-ubuntu-test"}[2m]))':
+    - {labels: {}, values: [40, 45]}
+  'sum(rate(kubevirt_vmi_vcpu_wait_seconds_total{namespace="bioinformatics", name="kv-ubuntu-test"}[2m]))':
+    - {labels: {}, values: [0.01, 0.0125]}
 # Guest agent answers (VMI subresources), by subresource name.
 subresources:
   filesystemlist:

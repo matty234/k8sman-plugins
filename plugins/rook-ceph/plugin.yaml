@@ -1,0 +1,1503 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/matty234/k8sman/main/schema/plugin.v1.json
+#
+# Rook Ceph (ceph.rook.io/v1, objectbucket.io/v1alpha1): cluster health with
+# each health check, capacity, daemon versions and counts, storage and
+# configuration; block pools, filesystems and object stores with their
+# replication, pods and StorageClasses; ObjectBucketClaims; lighter panels for
+# object store users, clients, subvolume groups, RADOS namespaces and NFS
+# exports. Alerts for HEALTH_ERR / HEALTH_WARN, nearly full clusters and
+# failed resources, and a status line. Optional Prometheus numbers
+# (ceph_* from the mgr module). Read-only: no actions, nothing is patched.
+# Without a cluster: k8sman-server plugin test plugins/rook-ceph
+apiVersion: k8sman.dev/v1
+id: rook-ceph
+name: Rook Ceph
+version: 1.0.0
+description: Ceph cluster health and capacity, pools, filesystems, object stores and bucket claims for Rook, with related Pods and StorageClasses, alerts and optional Prometheus numbers.
+authors: [k8sman community]
+homepage: https://rook.io/docs/rook/latest-release/CRDs/Cluster/ceph-cluster-crd/
+minAppVersion: "0.2.22"
+
+permissions:
+  read:
+    - ceph.rook.io/CephCluster
+    - ceph.rook.io/CephBlockPool
+    - ceph.rook.io/CephFilesystem
+    - ceph.rook.io/CephObjectStore
+    - ceph.rook.io/CephObjectStoreUser
+    - ceph.rook.io/CephClient
+    - ceph.rook.io/CephFilesystemSubVolumeGroup
+    - ceph.rook.io/CephBlockPoolRadosNamespace
+    - ceph.rook.io/CephNFS
+    - ceph.rook.io/CephObjectRealm
+    - ceph.rook.io/CephObjectZoneGroup
+    - ceph.rook.io/CephObjectZone
+    - csi.ceph.io/CephConnection
+    - objectbucket.io/ObjectBucketClaim
+    - storage.k8s.io/StorageClass
+    - /Pod
+    - /ConfigMap
+    - /Secret                    # only to say whether an OBC's Secret exists; plugins never see values
+  prometheus: true
+
+nav:
+  title: Rook Ceph
+  kinds:
+    - ceph.rook.io/CephCluster
+    - ceph.rook.io/CephBlockPool
+    - ceph.rook.io/CephFilesystem
+    - ceph.rook.io/CephObjectStore
+    - objectbucket.io/ObjectBucketClaim
+    - ceph.rook.io/CephObjectStoreUser
+    - ceph.rook.io/CephClient
+    - ceph.rook.io/CephFilesystemSubVolumeGroup
+    - ceph.rook.io/CephBlockPoolRadosNamespace
+    - ceph.rook.io/CephNFS
+    - ceph.rook.io/CephObjectRealm
+    - ceph.rook.io/CephObjectZoneGroup
+    - ceph.rook.io/CephObjectZone
+    - csi.ceph.io/CephConnection
+
+kinds:
+  # ------------------------------------------------------------------ CephCluster
+  ceph.rook.io/CephCluster:
+    icon: storage
+    variables:
+      health: object.?status.?ceph.?health.orValue("")
+      phase: object.?status.?phase.orValue("")
+      phaseCond: condition(object, variables.phase)
+      details: object.?status.?ceph.?details.orValue({})
+      # Health checks, errors first, then by name.
+      allChecks: >-
+        variables.details.map(k, k).sort().map(k, {
+          "name": k,
+          "severity": string(variables.details[k].?severity.orValue("")),
+          "message": string(variables.details[k].?message.orValue(""))
+        })
+      checks: >-
+        variables.allChecks.filter(c, c.severity == "HEALTH_ERR") +
+        variables.allChecks.filter(c, c.severity != "HEALTH_ERR")
+      topCheck: >-
+        size(variables.checks) == 0 ? "" :
+        variables.checks[0].name + ": " + variables.checks[0].message
+      total: double(object.?status.?ceph.?capacity.?bytesTotal.orValue(0))
+      used: double(object.?status.?ceph.?capacity.?bytesUsed.orValue(0))
+      hasCap: variables.total > 0.0
+      usedPct: >-
+        variables.hasCap ? 100.0 * variables.used / variables.total : 0.0
+      version: object.?status.?version.?version.orValue("").split("-")[0]
+      versions: object.?status.?ceph.?versions.orValue({})
+      monCount: variables.versions.?mon.orValue({}).map(k, int(variables.versions.mon[k])).sum()
+      mgrCount: variables.versions.?mgr.orValue({}).map(k, int(variables.versions.mgr[k])).sum()
+      osdCount: variables.versions.?osd.orValue({}).map(k, int(variables.versions.osd[k])).sum()
+      versionRows: >-
+        ["mon", "mgr", "osd", "mds", "rgw", "rbd-mirror", "cephfs-mirror"].map(d,
+          variables.versions[?d].orValue({}).map(v, v).sort().map(v, {
+            "daemon": d,
+            "version": v.replace("ceph version ", ""),
+            "count": variables.versions[d][v]
+          })).flatten()
+      # Different Ceph versions running at once (an upgrade in progress).
+      mixed: size(variables.versions.?overall.orValue({})) > 1
+      healthSeverity: >-
+        variables.health == "HEALTH_OK" ? "ok" :
+        variables.health == "HEALTH_WARN" ? "warning" :
+        variables.health == "HEALTH_ERR" ? "error" : "neutral"
+      phaseSeverity: >-
+        variables.phase == "Ready" ? "ok" :
+        variables.phase in ["Progressing", "Connecting", "Connected"] ? "info" :
+        variables.phase == "Failure" ? "error" : "warning"
+      since: object.?status.?ceph.?lastChanged.orValue(object.metadata.creationTimestamp)
+      phaseSince: variables.phaseCond.?lastTransitionTime.orValue(object.metadata.creationTimestamp)
+      stuck: >-
+        variables.phase != "" && variables.phase != "Ready" &&
+        age(variables.phaseSince) > duration("15m")
+      # Rook's daemon Pods (not finished OSD prepare jobs) with a container not ready.
+      notReady: >-
+        related.pods.filter(p, p.?status.?phase.orValue("") != "Succeeded" &&
+          (p.?status.?phase.orValue("") != "Running" ||
+           size(p.?status.?containerStatuses.orValue([]).filter(c, !c.ready)) > 0))
+    related:
+      pods:
+        kind: /Pod
+        selector: '{"rook_cluster": ns}'
+        limit: 500
+    metrics:
+      healthStatus:
+        query: '"ceph_health_status{namespace=" + promQuote(ns) + "}"'
+      total:
+        query: '"sum(ceph_cluster_total_bytes{namespace=" + promQuote(ns) + "})"'
+      used:
+        query: '"sum(ceph_cluster_total_used_bytes{namespace=" + promQuote(ns) + "})"'
+      osdUp:
+        query: '"sum(ceph_osd_up{namespace=" + promQuote(ns) + "})"'
+      osdIn:
+        query: '"sum(ceph_osd_in{namespace=" + promQuote(ns) + "})"'
+      osds:
+        query: '"count(ceph_osd_up{namespace=" + promQuote(ns) + "})"'
+      pools:
+        query: '"100 * (ceph_pool_percent_used{namespace=" + promQuote(ns) + "} * on(pool_id) group_left(name) ceph_pool_metadata{namespace=" + promQuote(ns) + "})"'
+
+    hideColumns: [datadirhostpath, moncount, fsid]
+    columns:
+      - name: Phase
+        type: status
+        description: status.phase of the CephCluster.
+        value: variables.phase
+      - name: Health
+        type: status
+        description: status.ceph.health, Ceph's own HEALTH_OK, HEALTH_WARN or HEALTH_ERR.
+        value: variables.health
+      - name: Used
+        type: percent
+        description: Raw capacity in use, from status.ceph.capacity.
+        value: >-
+          variables.hasCap ? dyn(variables.usedPct) : dyn(null)
+      - name: Used bytes
+        type: bytes
+        value: object.?status.?ceph.?capacity.?bytesUsed
+      - name: Capacity
+        type: bytes
+        description: Raw capacity of the cluster.
+        value: object.?status.?ceph.?capacity.?bytesTotal
+      - name: Ceph
+        description: status.version.version, without the build suffix.
+        value: variables.version
+      - name: Mons
+        type: number
+        description: Monitors reported in status.ceph.versions.
+        value: >-
+          variables.monCount > 0 ? dyn(variables.monCount) : dyn(null)
+      - name: OSDs
+        type: number
+        description: OSDs reported in status.ceph.versions.
+        value: >-
+          variables.osdCount > 0 ? dyn(variables.osdCount) : dyn(null)
+
+    alerts:
+      - id: health-err
+        label: Ceph clusters in HEALTH_ERR
+        severity: critical
+        section: storage
+        when: variables.health == "HEALTH_ERR"
+        message: >-
+          "HEALTH_ERR" + (variables.topCheck != "" ? " - " + variables.topCheck : "") +
+          (size(variables.checks) > 1 ? " (+" + string(size(variables.checks) - 1) + " more)" : "")
+        since: variables.since
+      - id: health-warn
+        label: Ceph clusters in HEALTH_WARN
+        severity: warning
+        section: storage
+        when: variables.health == "HEALTH_WARN"
+        message: >-
+          "HEALTH_WARN" + (variables.topCheck != "" ? " - " + variables.topCheck : "") +
+          (size(variables.checks) > 1 ? " (+" + string(size(variables.checks) - 1) + " more)" : "")
+        since: variables.since
+      - id: nearly-full
+        label: Ceph clusters over 75% full
+        severity: warning
+        section: storage
+        when: variables.hasCap && variables.usedPct >= 75.0 && variables.usedPct < 85.0
+        message: '"Raw capacity " + string(int(variables.usedPct)) + "% used; Ceph warns at 85% (nearfull)"'
+        since: object.?status.?ceph.?capacity.?lastUpdated.orValue(object.metadata.creationTimestamp)
+      - id: full
+        label: Ceph clusters over 85% full
+        severity: critical
+        section: storage
+        when: variables.hasCap && variables.usedPct >= 85.0
+        message: '"Raw capacity " + string(int(variables.usedPct)) + "% used; add OSDs or free space before writes are blocked"'
+        since: object.?status.?ceph.?capacity.?lastUpdated.orValue(object.metadata.creationTimestamp)
+      - id: not-ready
+        label: Ceph clusters not Ready
+        severity: warning
+        section: storage
+        when: variables.stuck
+        message: >-
+          "Phase " + variables.phase + " for " + humanDuration(age(variables.phaseSince)) +
+          (object.?status.?message.orValue("") != "" ? ": " + string(object.status.message) : "")
+        since: variables.phaseSince
+
+    status:
+      label: Ceph clusters
+      counts:
+        - label: HEALTH_ERR
+          severity: critical
+          when: variables.health == "HEALTH_ERR"
+        - label: HEALTH_WARN
+          severity: warning
+          when: variables.health == "HEALTH_WARN"
+        - label: over 85% full
+          severity: critical
+          when: variables.hasCap && variables.usedPct >= 85.0
+        - label: not ready
+          severity: warning
+          when: variables.stuck
+
+    panel:
+      generic: collapse
+      sections:
+        - title: Ceph health
+          icon: monitor_heart
+          badge:
+            text: 'variables.health != "" ? variables.health : variables.phase'
+            severity: 'variables.health != "" ? variables.healthSeverity : variables.phaseSeverity'
+          summary: >-
+            variables.hasCap ? string(int(variables.usedPct)) + "% used" : variables.phase
+          blocks:
+            - type: message
+              severity: error
+              when: variables.phase == "Failure"
+              title: '"Cluster failure"'
+              text: 'string(object.?status.?message.orValue("The operator reports a failure; see its log."))'
+            - type: message
+              severity: warning
+              when: variables.mixed
+              title: '"Mixed Ceph versions"'
+              text: '"Daemons run different Ceph versions: an upgrade is in progress, or stalled."'
+            - type: table
+              when: size(variables.checks) > 0
+              rows: variables.checks
+              limit: 30
+              columns:
+                - name: Check
+                  mono: true
+                  value: item.name
+                - name: Severity
+                  type: status
+                  value: item.severity
+                  severity: 'item.severity == "HEALTH_ERR" ? "error" : item.severity == "HEALTH_WARN" ? "warning" : "neutral"'
+                - name: Message
+                  detail: true
+                  value: item.message
+            - type: bar
+              when: variables.hasCap
+              label: Raw capacity used
+              value: variables.used
+              max: variables.total
+              format: bytes
+            - type: fields
+              items:
+                - label: Health
+                  type: status
+                  value: variables.health
+                  severity: variables.healthSeverity
+                - label: Phase
+                  type: status
+                  value: variables.phase
+                  severity: variables.phaseSeverity
+                - label: Message
+                  value: object.?status.?message
+                - label: Used
+                  value: >-
+                    variables.hasCap ? string(int(variables.usedPct)) + "% (" +
+                    (variables.total >= 1099511627776.0
+                      ? string(double(int(variables.used / 109951162777.6)) / 10.0) + " of " + string(double(int(variables.total / 109951162777.6)) / 10.0) + " TiB"
+                      : string(int(variables.used / 1073741824.0)) + " of " + string(int(variables.total / 1073741824.0)) + " GiB") + ")" : ""
+                - label: Last checked
+                  type: age
+                  value: object.?status.?ceph.?lastChecked
+                - label: Health changed
+                  type: age
+                  value: object.?status.?ceph.?lastChanged
+                - label: Previous health
+                  value: object.?status.?ceph.?previousHealth
+                - label: Ceph version
+                  value: variables.version
+                - label: Image
+                  mono: true
+                  copy: true
+                  value: object.?status.?version.?image
+                - label: FSID
+                  mono: true
+                  copy: true
+                  value: object.?status.?ceph.?fsid
+        - title: Prometheus
+          icon: insights
+          when: size(metrics.healthStatus) > 0 || size(metrics.total) > 0 || size(metrics.osds) > 0
+          summary: >-
+            size(metrics.osds) > 0 && size(metrics.osdUp) > 0 ?
+              string(int(metrics.osdUp[0].value)) + "/" + string(int(metrics.osds[0].value)) + " OSDs up" : ""
+          blocks:
+            - type: fields
+              items:
+                - label: ceph_health_status
+                  type: status
+                  when: size(metrics.healthStatus) > 0
+                  value: >-
+                    metrics.healthStatus[0].value == 0.0 ? "HEALTH_OK" :
+                    metrics.healthStatus[0].value == 1.0 ? "HEALTH_WARN" : "HEALTH_ERR"
+                  severity: >-
+                    metrics.healthStatus[0].value == 0.0 ? "ok" :
+                    metrics.healthStatus[0].value == 1.0 ? "warning" : "error"
+                - label: OSDs up
+                  when: size(metrics.osdUp) > 0 && size(metrics.osds) > 0
+                  value: string(int(metrics.osdUp[0].value)) + " of " + string(int(metrics.osds[0].value))
+                  severity: 'metrics.osdUp[0].value < metrics.osds[0].value ? "warning" : "ok"'
+                - label: OSDs in
+                  when: size(metrics.osdIn) > 0 && size(metrics.osds) > 0
+                  value: string(int(metrics.osdIn[0].value)) + " of " + string(int(metrics.osds[0].value))
+                  severity: 'metrics.osdIn[0].value < metrics.osds[0].value ? "warning" : "ok"'
+            - type: bar
+              when: size(metrics.total) > 0 && size(metrics.used) > 0
+              label: Raw capacity used (Prometheus)
+              value: metrics.used[0].value
+              max: metrics.total[0].value
+              format: bytes
+            - type: table
+              when: size(metrics.pools) > 0
+              rows: metrics.pools
+              sortBy: Used %
+              descending: true
+              limit: 10
+              columns:
+                - name: Pool
+                  value: item.labels[?"name"].orValue("")
+                - name: Used %
+                  type: number
+                  value: 'double(int(item.value * 10.0)) / 10.0'
+        - title: Daemons
+          icon: dns
+          when: size(variables.versionRows) > 0 || object.spec.?mon.hasValue()
+          summary: >-
+            variables.monCount > 0 || variables.osdCount > 0 ?
+              string(variables.monCount) + " mon, " + string(variables.mgrCount) + " mgr, " + string(variables.osdCount) + " osd" : ""
+          blocks:
+            - type: fields
+              items:
+                - label: Mons
+                  value: >-
+                    (variables.monCount > 0 ? string(variables.monCount) : "?") +
+                    (object.spec.?mon.?count.hasValue() ? " of " + string(object.spec.mon.count) + " wanted" : "")
+                  severity: >-
+                    object.spec.?mon.?count.hasValue() && variables.monCount < object.spec.mon.count ? "warning" : "ok"
+                - label: Mgrs
+                  value: >-
+                    (variables.mgrCount > 0 ? string(variables.mgrCount) : "?") +
+                    (object.spec.?mgr.?count.hasValue() ? " of " + string(object.spec.mgr.count) + " wanted" : "")
+                  severity: >-
+                    object.spec.?mgr.?count.hasValue() && variables.mgrCount < object.spec.mgr.count ? "warning" : "ok"
+                - label: OSDs
+                  value: >-
+                    variables.osdCount > 0 ? string(variables.osdCount) : ""
+                - label: OSD stores
+                  value: >-
+                    object.?status.?storage.?osd.?storeType.orValue({}).map(k, k + "=" + string(object.status.storage.osd.storeType[k])).sort().join(", ")
+                - label: Device classes
+                  value: object.?status.?storage.?deviceClasses.orValue([]).map(d, d.name).join(", ")
+                - label: OSDs pending migration
+                  value: object.?status.?storage.?osd.?migrationStatus.?pending
+            - type: table
+              when: size(variables.versionRows) > 0
+              rows: variables.versionRows
+              columns:
+                - name: Daemon
+                  value: item.daemon
+                - name: Ceph version
+                  mono: true
+                  value: item.version
+                - name: Count
+                  type: number
+                  value: item.count
+        - title: Daemon pods not ready
+          icon: warning
+          when: size(variables.notReady) > 0
+          summary: string(size(variables.notReady))
+          blocks:
+            - type: table
+              rows: variables.notReady
+              limit: 20
+              columns:
+                - name: Pod
+                  value: item.metadata.name
+                  link: ref(item)
+                - name: App
+                  value: item.metadata.?labels.?app.orValue("")
+                - name: Phase
+                  type: status
+                  value: item.?status.?phase.orValue("")
+                - name: Node
+                  value: item.spec.?nodeName
+        - title: Storage
+          icon: inventory
+          when: object.spec.?storage.hasValue()
+          blocks:
+            - type: fields
+              items:
+                - label: Use all nodes
+                  type: bool
+                  value: object.spec.storage.?useAllNodes
+                - label: Use all devices
+                  type: bool
+                  value: object.spec.storage.?useAllDevices
+                - label: Device filter
+                  mono: true
+                  value: object.spec.storage.?deviceFilter
+                - label: Devices on PVCs
+                  value: string(size(object.spec.storage.?storageClassDeviceSets.orValue([]))) + " device sets"
+                  when: size(object.spec.storage.?storageClassDeviceSets.orValue([])) > 0
+                - label: Allow device class update
+                  type: bool
+                  value: object.spec.storage.?allowDeviceClassUpdate
+            - type: table
+              when: size(object.spec.storage.?storageClassDeviceSets.orValue([])) > 0
+              rows: object.spec.storage.storageClassDeviceSets
+              columns:
+                - name: Device set
+                  value: item.name
+                - name: Count
+                  type: number
+                  value: item.?count
+                - name: Portable
+                  type: bool
+                  value: item.?portable
+                - name: Size
+                  value: >-
+                    item.?volumeClaimTemplates.orValue([]).map(t, t.?spec.?resources.?requests.?storage.orValue("")).join(", ")
+                - name: StorageClass
+                  value: >-
+                    item.?volumeClaimTemplates.orValue([]).map(t, t.?spec.?storageClassName.orValue("")).join(", ")
+            - type: table
+              when: size(object.spec.storage.?nodes.orValue([])) > 0
+              rows: object.spec.storage.nodes
+              columns:
+                - name: Node
+                  value: item.name
+                - name: Devices
+                  value: >-
+                    size(item.?devices.orValue([])) > 3 ? string(size(item.devices)) + " devices" :
+                    item.?devices.orValue([]).map(d, d.?name.orValue(d.?fullpath.orValue(""))).join(", ")
+                - name: Device filter
+                  mono: true
+                  value: item.?deviceFilter.orValue(item.?devicePathFilter.orValue(""))
+        - title: Configuration
+          icon: settings
+          blocks:
+            - type: fields
+              items:
+                - label: External
+                  type: bool
+                  value: object.spec.?external.?enable
+                - label: Ceph image
+                  mono: true
+                  value: object.spec.?cephVersion.?image
+                - label: Allow unsupported
+                  type: bool
+                  value: object.spec.?cephVersion.?allowUnsupported
+                - label: Data dir
+                  mono: true
+                  value: object.spec.?dataDirHostPath
+                - label: Skip upgrade checks
+                  type: bool
+                  value: object.spec.?skipUpgradeChecks
+                - label: Mons allowed on one node
+                  type: bool
+                  value: object.spec.?mon.?allowMultiplePerNode
+                - label: Dashboard
+                  value: >-
+                    object.spec.?dashboard.?enabled.orValue(false) ?
+                      "enabled" + (object.spec.dashboard.?ssl.orValue(false) ? " (https)" : " (http)") +
+                      (object.spec.dashboard.?port.hasValue() ? ", port " + string(object.spec.dashboard.port) : "") +
+                      (object.spec.dashboard.?urlPrefix.hasValue() ? ", prefix " + string(object.spec.dashboard.urlPrefix) : "")
+                    : (object.spec.?dashboard.hasValue() ? "disabled" : "")
+                - label: Monitoring
+                  value: >-
+                    object.spec.?monitoring.?enabled.orValue(false) ? "enabled (Prometheus rules and mgr metrics)" :
+                    object.spec.?monitoring.hasValue() ? "disabled" : ""
+                - label: Network provider
+                  value: object.spec.?network.?provider
+                - label: Host network
+                  type: bool
+                  value: object.spec.?network.?hostNetwork
+                - label: Encryption in flight
+                  type: bool
+                  value: object.spec.?network.?connections.?encryption.?enabled
+                - label: Crash collector
+                  value: >-
+                    object.spec.?crashCollector.?disable.orValue(false) ? "disabled" :
+                    object.spec.?crashCollector.hasValue() ? "enabled" : ""
+                - label: Cleanup policy
+                  value: object.spec.?cleanupPolicy.?confirmation
+        - title: Conditions
+          icon: fact_check
+          when: size(object.?status.?conditions.orValue([])) > 0
+          collapsed: true
+          blocks:
+            - type: conditions
+
+  # ---------------------------------------------------------------- CephBlockPool
+  ceph.rook.io/CephBlockPool:
+    icon: block
+    variables:
+      phase: object.?status.?phase.orValue("")
+      poolName: object.spec.?name.orValue(object.metadata.name)
+      replication: >-
+        object.spec.?replicated.?size.orValue(0) > 0 ?
+          string(object.spec.replicated.size) + "x replicated" :
+        object.spec.?erasureCoded.?dataChunks.orValue(0) > 0 ?
+          "EC " + string(object.spec.erasureCoded.?dataChunks.orValue(0)) + "+" + string(object.spec.erasureCoded.?codingChunks.orValue(0)) : ""
+      mirrorOn: object.spec.?mirroring.?enabled.orValue(false)
+      phaseSeverity: >-
+        variables.phase == "Ready" ? "ok" : variables.phase == "Failure" ? "error" :
+        variables.phase in ["Progressing", "Connecting"] ? "info" : "warning"
+      noRedundancy: object.spec.?replicated.?size.orValue(0) == 1
+    related:
+      storageClasses:
+        kind: storage.k8s.io/StorageClass
+        filter: >-
+          item.?provisioner.orValue("").endsWith(".rbd.csi.ceph.com") &&
+          (item.?parameters.?pool.orValue("") == object.spec.?name.orValue(object.metadata.name) ||
+           item.?parameters.?dataPool.orValue("") == object.spec.?name.orValue(object.metadata.name)) &&
+          item.?parameters.?clusterID.orValue(ns) == ns
+      namespaces:
+        kind: ceph.rook.io/CephBlockPoolRadosNamespace
+        filter: item.spec.?blockPoolName.orValue("") == object.metadata.name
+    metrics:
+      usage:
+        query: >-
+          '100 * (ceph_pool_percent_used{namespace=' + promQuote(ns) + '} * on(pool_id) group_left(name) ceph_pool_metadata{namespace=' + promQuote(ns) + ', name=' + promQuote(object.spec.?name.orValue(object.metadata.name)) + '})'
+    columns:
+      - name: Phase
+        type: status
+        value: variables.phase
+      - name: Replication
+        description: Replica count, or erasure coding as data+coding chunks.
+        value: variables.replication
+      - name: Failure domain
+        value: object.spec.?failureDomain
+      - name: Device class
+        value: object.spec.?deviceClass
+      - name: Mirroring
+        type: bool
+        value: variables.mirrorOn
+      - name: Compression
+        value: object.spec.?parameters.?compression_mode.orValue(object.spec.?compressionMode.orValue(""))
+    alerts:
+      - id: pool-failed
+        label: Ceph block pools failing
+        severity: warning
+        section: storage
+        when: variables.phase == "Failure"
+        message: >-
+          "Pool " + variables.poolName + " is in Failure" +
+          (object.?status.?message.orValue("") != "" ? ": " + string(object.status.message) : "")
+        since: object.metadata.creationTimestamp
+      - id: pool-no-redundancy
+        label: Ceph block pools without replicas
+        severity: warning
+        section: storage
+        when: variables.noRedundancy
+        message: '"Pool " + variables.poolName + " keeps one copy of its data (replicated size 1)"'
+        since: object.metadata.creationTimestamp
+    status:
+      label: Block pools
+      counts:
+        - label: failing
+          severity: warning
+          when: variables.phase == "Failure"
+    panel:
+      generic: collapse
+      sections:
+        - title: Block pool
+          icon: block
+          badge:
+            text: 'variables.phase != "" ? variables.phase : "Unknown"'
+            severity: variables.phaseSeverity
+          summary: variables.replication
+          blocks:
+            - type: message
+              severity: error
+              when: variables.phase == "Failure"
+              title: '"Pool failure"'
+              text: 'string(object.?status.?message.orValue("The operator reports a failure; see its log."))'
+            - type: message
+              severity: warning
+              when: variables.noRedundancy
+              text: '"One copy of each object: a single OSD failure loses data."'
+            - type: message
+              severity: warning
+              when: object.spec.?replicated.?size.orValue(3) > 0 && object.spec.?replicated.?requireSafeReplicaSize.orValue(true) == false
+              text: '"requireSafeReplicaSize is off: Ceph allows a replicated size below 3."'
+            - type: bar
+              when: size(metrics.usage) > 0
+              label: Pool usage (Prometheus)
+              value: metrics.usage[0].value
+              max: 100.0
+              format: percent
+            - type: fields
+              items:
+                - label: Pool name
+                  mono: true
+                  value: variables.poolName
+                - label: Phase
+                  type: status
+                  value: variables.phase
+                  severity: variables.phaseSeverity
+                - label: Pool ID
+                  value: object.?status.?poolID
+                - label: Replication
+                  value: variables.replication
+                - label: Replicas per failure domain
+                  value: object.spec.?replicated.?replicasPerFailureDomain
+                - label: Failure domain
+                  value: object.spec.?failureDomain
+                - label: Device class
+                  value: object.spec.?deviceClass
+                - label: Compression
+                  value: object.spec.?parameters.?compression_mode.orValue(object.spec.?compressionMode.orValue(""))
+                - label: Quota (bytes)
+                  type: quantity
+                  value: object.spec.?quotas.?maxSize
+                - label: Quota (objects)
+                  value: object.spec.?quotas.?maxObjects
+                - label: Application
+                  value: object.spec.?application
+        - title: Mirroring
+          icon: sync_alt
+          when: size(object.spec.?mirroring.orValue({})) > 0
+          badge:
+            text: 'variables.mirrorOn ? "Enabled" : "Disabled"'
+            severity: 'variables.mirrorOn ? "info" : "neutral"'
+          blocks:
+            - type: fields
+              items:
+                - label: Mode
+                  value: object.spec.mirroring.?mode
+                - label: Peers
+                  value: string(size(object.spec.mirroring.?peers.?secretNames.orValue([])))
+                  when: variables.mirrorOn
+                - label: Mirroring health
+                  type: status
+                  value: object.?status.?mirroringStatus.?summary.?health
+                - label: Daemon health
+                  type: status
+                  value: object.?status.?mirroringStatus.?summary.?daemon_health
+                - label: Image health
+                  type: status
+                  value: object.?status.?mirroringStatus.?summary.?image_health
+                - label: Snapshot schedules
+                  value: >-
+                    object.spec.mirroring.?snapshotSchedules.orValue([]).map(s, s.?interval.orValue("") + (s.?startTime.hasValue() ? " from " + string(s.startTime) : "")).join(", ")
+        - title: StorageClasses
+          icon: layers
+          summary: string(size(related.storageClasses))
+          blocks:
+            - type: links
+              items: related.storageClasses.map(s, ref(s))
+              empty: No StorageClass uses this pool.
+        - title: RADOS namespaces
+          icon: folder
+          when: size(related.namespaces) > 0
+          summary: string(size(related.namespaces))
+          blocks:
+            - type: links
+              items: related.namespaces.map(n, ref(n))
+        - title: Conditions
+          icon: fact_check
+          when: size(object.?status.?conditions.orValue([])) > 0
+          collapsed: true
+          blocks:
+            - type: conditions
+    templates:
+      - name: Replicated pool (3 copies, per host)
+        description: A replicated RBD pool for a StorageClass, safe against a node failure
+        yaml: |
+          apiVersion: ceph.rook.io/v1
+          kind: CephBlockPool
+          metadata:
+            name: ${name:replicapool}
+            namespace: ${namespace:rook-ceph}
+          spec:
+            failureDomain: host
+            replicated:
+              size: 3
+              requireSafeReplicaSize: true
+
+  # --------------------------------------------------------------- CephFilesystem
+  ceph.rook.io/CephFilesystem:
+    icon: folder
+    variables:
+      phase: object.?status.?phase.orValue("")
+      phaseSeverity: >-
+        variables.phase == "Ready" ? "ok" : variables.phase == "Failure" ? "error" :
+        variables.phase in ["Progressing", "Connecting"] ? "info" : "warning"
+      active: object.spec.?metadataServer.?activeCount.orValue(1)
+      standby: object.spec.?metadataServer.?activeStandby.orValue(false)
+      # With activeStandby every active MDS has a standby-replay daemon.
+      expected: >-
+        variables.standby ? variables.active * 2 : variables.active
+      running: size(related.pods.filter(p, p.?status.?phase.orValue("") == "Running"))
+      dataPools: object.spec.?dataPools.orValue([])
+      mirrorOn: object.spec.?mirroring.?enabled.orValue(false)
+    related:
+      pods:
+        kind: /Pod
+        selector: '{"app": "rook-ceph-mds", "rook_file_system": object.metadata.name}'
+      storageClasses:
+        kind: storage.k8s.io/StorageClass
+        filter: >-
+          item.?provisioner.orValue("").endsWith(".cephfs.csi.ceph.com") &&
+          item.?parameters.?fsName.orValue("") == object.metadata.name &&
+          item.?parameters.?clusterID.orValue(ns) == ns
+      subvolumeGroups:
+        kind: ceph.rook.io/CephFilesystemSubVolumeGroup
+        filter: item.spec.?filesystemName.orValue("") == object.metadata.name
+    columns:
+      - name: Phase
+        type: status
+        value: variables.phase
+      - name: Active MDS
+        type: number
+        description: spec.metadataServer.activeCount.
+        value: object.spec.?metadataServer.?activeCount
+      - name: Standby
+        type: bool
+        description: spec.metadataServer.activeStandby, a standby-replay daemon per active MDS.
+        value: object.spec.?metadataServer.?activeStandby
+      - name: Data pools
+        type: number
+        value: size(variables.dataPools)
+      - name: Metadata pool
+        value: >-
+          object.spec.?metadataPool.?replicated.?size.orValue(0) > 0 ? string(object.spec.metadataPool.replicated.size) + "x replicated" : ""
+      - name: Mirroring
+        type: bool
+        value: variables.mirrorOn
+    alerts:
+      - id: fs-failed
+        label: CephFilesystems failing
+        severity: warning
+        section: storage
+        when: variables.phase == "Failure"
+        message: >-
+          "Filesystem " + object.metadata.name + " is in Failure" +
+          (object.?status.?message.orValue("") != "" ? ": " + string(object.status.message) : "")
+        since: object.metadata.creationTimestamp
+    status:
+      label: Filesystems
+      counts:
+        - label: failing
+          severity: warning
+          when: variables.phase == "Failure"
+    panel:
+      generic: collapse
+      sections:
+        - title: Filesystem
+          icon: folder
+          badge:
+            text: 'variables.phase != "" ? variables.phase : "Unknown"'
+            severity: variables.phaseSeverity
+          summary: >-
+            string(variables.running) + " of " + string(variables.expected) + " MDS running"
+          blocks:
+            - type: message
+              severity: error
+              when: variables.phase == "Failure"
+              title: '"Filesystem failure"'
+              text: 'string(object.?status.?message.orValue("The operator reports a failure; see its log."))'
+            - type: message
+              severity: warning
+              when: variables.running < variables.expected
+              text: >-
+                string(variables.running) + " of " + string(variables.expected) + " MDS Pods are running (" +
+                string(variables.active) + " active" + (variables.standby ? ", each with a standby-replay" : "") + ")."
+            - type: fields
+              items:
+                - label: Phase
+                  type: status
+                  value: variables.phase
+                  severity: variables.phaseSeverity
+                - label: Active MDS
+                  type: number
+                  value: variables.active
+                - label: Standby-replay
+                  type: bool
+                  value: variables.standby
+                - label: MDS Pods running
+                  value: string(variables.running) + " of " + string(variables.expected)
+                  severity: 'variables.running < variables.expected ? "warning" : "ok"'
+                - label: Preserve on delete
+                  type: bool
+                  value: object.spec.?preserveFilesystemOnDelete
+                - label: Mirroring
+                  type: bool
+                  value: object.spec.?mirroring.?enabled
+        - title: Pools
+          icon: storage
+          summary: string(size(variables.dataPools)) + " data"
+          blocks:
+            - type: table
+              rows: >-
+                [{"role": "metadata", "name": object.metadata.name + "-metadata", "p": object.spec.?metadataPool.orValue({})}] +
+                variables.dataPools.map(d, {"role": "data", "name": object.metadata.name + "-" + d.?name.orValue(""), "p": d})
+              columns:
+                - name: Role
+                  value: item.role
+                - name: Name
+                  value: item.name
+                - name: Replication
+                  value: >-
+                    item.p.?replicated.?size.orValue(0) > 0 ? string(item.p.replicated.size) + "x replicated" :
+                    item.p.?erasureCoded.?dataChunks.orValue(0) > 0 ?
+                      "EC " + string(item.p.erasureCoded.?dataChunks.orValue(0)) + "+" + string(item.p.erasureCoded.?codingChunks.orValue(0)) : ""
+                - name: Failure domain
+                  value: item.p.?failureDomain
+                - name: Device class
+                  value: item.p.?deviceClass
+        - title: MDS Pods
+          icon: memory
+          summary: string(size(related.pods))
+          blocks: &podBlocks
+            - type: table
+              rows: related.pods
+              empty: No Pods found with the Rook labels.
+              columns:
+                - name: Pod
+                  value: item.metadata.name
+                  link: ref(item)
+                - name: Ready
+                  value: >-
+                    string(size(item.?status.?containerStatuses.orValue([]).filter(c, c.ready))) + "/" +
+                    string(size(item.spec.containers))
+                - name: Phase
+                  type: status
+                  value: item.?status.?phase.orValue("")
+                - name: Restarts
+                  type: number
+                  value: item.?status.?containerStatuses.orValue([]).map(c, int(c.restartCount)).sum()
+                - name: Node
+                  value: item.spec.?nodeName
+        - title: StorageClasses
+          icon: layers
+          summary: string(size(related.storageClasses))
+          blocks:
+            - type: links
+              items: related.storageClasses.map(s, ref(s))
+              empty: No StorageClass uses this filesystem.
+        - title: Subvolume groups
+          icon: folder
+          when: size(related.subvolumeGroups) > 0
+          summary: string(size(related.subvolumeGroups))
+          blocks:
+            - type: links
+              items: related.subvolumeGroups.map(g, ref(g))
+        - &conditionsSection
+          title: Conditions
+          icon: fact_check
+          when: size(object.?status.?conditions.orValue([])) > 0
+          collapsed: true
+          blocks:
+            - type: conditions
+
+  # ------------------------------------------------------------- CephObjectStore
+  ceph.rook.io/CephObjectStore:
+    icon: cloud
+    variables:
+      phase: object.?status.?phase.orValue("")
+      phaseSeverity: >-
+        variables.phase == "Ready" ? "ok" : variables.phase == "Failure" ? "error" :
+        variables.phase in ["Progressing", "Connecting"] ? "info" : "warning"
+      secure: object.?status.?endpoints.?secure.orValue([])
+      insecure: object.?status.?endpoints.?insecure.orValue([])
+      endpoints: variables.secure + variables.insecure
+      instances: object.spec.?gateway.?instances.orValue(1)
+      running: size(related.pods.filter(p, p.?status.?phase.orValue("") == "Running"))
+      # Pools set on the store itself; a store on shared pools or a zone has none.
+      poolRows: >-
+        [{"role": "metadata", "p": object.spec.?metadataPool.orValue({})},
+         {"role": "data", "p": object.spec.?dataPool.orValue({})}].filter(r,
+          r.p.?replicated.?size.orValue(0) > 0 || r.p.?erasureCoded.?dataChunks.orValue(0) > 0)
+    related:
+      pods:
+        kind: /Pod
+        selector: '{"app": "rook-ceph-rgw", "rook_object_store": object.metadata.name}'
+      storageClasses:
+        kind: storage.k8s.io/StorageClass
+        filter: >-
+          item.?provisioner.orValue("").endsWith(".ceph.rook.io/bucket") &&
+          item.?parameters.?objectStoreName.orValue("") == object.metadata.name &&
+          item.?parameters.?objectStoreNamespace.orValue(ns) == ns
+      users:
+        kind: ceph.rook.io/CephObjectStoreUser
+        filter: item.spec.?store.orValue("") == object.metadata.name
+    columns:
+      - name: Phase
+        type: status
+        value: variables.phase
+      - name: Endpoint
+        description: The first secure endpoint, else the first insecure one (status.endpoints).
+        value: >-
+          size(variables.endpoints) > 0 ? variables.endpoints[0] : ""
+      - name: Gateways
+        type: number
+        description: spec.gateway.instances.
+        value: object.spec.?gateway.?instances
+      - name: Data pool
+        value: >-
+          object.spec.?dataPool.?replicated.?size.orValue(0) > 0 ? string(object.spec.dataPool.replicated.size) + "x replicated" :
+          object.spec.?dataPool.?erasureCoded.?dataChunks.orValue(0) > 0 ?
+            "EC " + string(object.spec.dataPool.erasureCoded.?dataChunks.orValue(0)) + "+" + string(object.spec.dataPool.erasureCoded.?codingChunks.orValue(0)) : ""
+      - name: Zone
+        value: object.spec.?zone.?name
+    alerts:
+      - id: store-failed
+        label: CephObjectStores failing
+        severity: warning
+        section: storage
+        when: variables.phase == "Failure"
+        message: >-
+          "Object store " + object.metadata.name + " is in Failure" +
+          (object.?status.?message.orValue("") != "" ? ": " + string(object.status.message) : "")
+        since: object.metadata.creationTimestamp
+    status:
+      label: Object stores
+      counts:
+        - label: failing
+          severity: warning
+          when: variables.phase == "Failure"
+    panel:
+      generic: collapse
+      sections:
+        - title: Object store
+          icon: cloud
+          badge:
+            text: 'variables.phase != "" ? variables.phase : "Unknown"'
+            severity: variables.phaseSeverity
+          summary: string(variables.running) + " of " + string(variables.instances) + " gateways running"
+          blocks:
+            - type: message
+              severity: error
+              when: variables.phase == "Failure"
+              title: '"Object store failure"'
+              text: 'string(object.?status.?message.orValue("The operator reports a failure; see its log."))'
+            - type: message
+              severity: warning
+              when: variables.running < variables.instances
+              text: 'string(variables.running) + " of " + string(variables.instances) + " gateway Pods are running."'
+            - type: fields
+              items:
+                - label: Phase
+                  type: status
+                  value: variables.phase
+                  severity: variables.phaseSeverity
+                - label: Gateway instances
+                  value: string(variables.running) + " running of " + string(variables.instances)
+                  severity: 'variables.running < variables.instances ? "warning" : "ok"'
+                - label: Port
+                  value: object.spec.?gateway.?port
+                - label: Secure port
+                  value: object.spec.?gateway.?securePort
+                - label: External IPs
+                  value: object.spec.?gateway.?externalRgwEndpoints.orValue([]).map(e, e.?ip.orValue(e.?hostname.orValue(""))).join(", ")
+                - label: Advertised endpoint
+                  type: url
+                  value: object.?status.?info.?endpoint
+                - label: Zone
+                  value: object.spec.?zone.?name
+                - label: Keep pools on delete
+                  type: bool
+                  value: object.spec.?preservePoolsOnDelete
+            - type: table
+              when: size(variables.endpoints) > 0
+              rows: variables.endpoints
+              columns:
+                - name: Endpoint
+                  type: url
+                  mono: true
+                  value: item
+        - title: Pools
+          icon: storage
+          when: size(variables.poolRows) > 0
+          blocks:
+            - type: table
+              rows: variables.poolRows
+              columns:
+                - name: Role
+                  value: item.role
+                - name: Replication
+                  value: >-
+                    item.p.?replicated.?size.orValue(0) > 0 ? string(item.p.replicated.size) + "x replicated" :
+                    item.p.?erasureCoded.?dataChunks.orValue(0) > 0 ?
+                      "EC " + string(item.p.erasureCoded.?dataChunks.orValue(0)) + "+" + string(item.p.erasureCoded.?codingChunks.orValue(0)) : ""
+                - name: Failure domain
+                  value: item.p.?failureDomain
+                - name: Device class
+                  value: item.p.?deviceClass
+        - title: Gateway Pods
+          icon: memory
+          summary: string(size(related.pods))
+          blocks: *podBlocks
+        - title: StorageClasses
+          icon: layers
+          summary: string(size(related.storageClasses))
+          blocks:
+            - type: links
+              items: related.storageClasses.map(s, ref(s))
+              empty: No bucket StorageClass uses this store.
+        - title: Users
+          icon: person
+          when: size(related.users) > 0
+          summary: string(size(related.users))
+          blocks:
+            - type: links
+              items: related.users.map(u, ref(u))
+        - *conditionsSection
+
+  # ----------------------------------------------------------- ObjectBucketClaim
+  objectbucket.io/ObjectBucketClaim:
+    icon: inventory
+    variables:
+      phase: object.?status.?phase.orValue("")
+      phaseSeverity: >-
+        variables.phase == "Bound" ? "ok" : variables.phase == "Failed" ? "error" :
+        variables.phase == "Pending" ? "info" : "warning"
+      bucket: object.spec.?bucketName.orValue(object.spec.?generateBucketName.orValue(""))
+      stuck: variables.phase == "Pending" && age(object.metadata.creationTimestamp) > duration("10m")
+    related:
+      storageClass:
+        kind: storage.k8s.io/StorageClass
+        name: object.spec.storageClassName
+        when: object.spec.?storageClassName.hasValue()
+      configMap:
+        kind: /ConfigMap
+        name: object.metadata.name
+      secret:
+        kind: /Secret
+        name: object.metadata.name
+    columns:
+      - name: Phase
+        type: status
+        value: variables.phase
+      - name: Bucket
+        description: spec.bucketName, or the prefix it is generated from (spec.generateBucketName).
+        value: variables.bucket
+      - name: StorageClass
+        value: object.spec.?storageClassName
+    alerts:
+      - id: obc-failed
+        label: ObjectBucketClaims failed
+        severity: warning
+        section: storage
+        when: variables.phase == "Failed"
+        message: '"Bucket claim " + object.metadata.name + " failed to provision"'
+        since: object.metadata.creationTimestamp
+      - id: obc-pending
+        label: ObjectBucketClaims pending
+        severity: warning
+        section: storage
+        when: variables.stuck
+        message: '"Pending for " + humanDuration(age(object.metadata.creationTimestamp)) + ": the object store or provisioner may be unavailable"'
+        since: object.metadata.creationTimestamp
+    status:
+      label: Bucket claims
+      counts:
+        - label: failed
+          severity: warning
+          when: variables.phase == "Failed"
+        - label: pending too long
+          severity: warning
+          when: variables.stuck
+    panel:
+      generic: collapse
+      sections:
+        - title: Bucket claim
+          icon: inventory
+          badge:
+            text: 'variables.phase != "" ? variables.phase : "Unknown"'
+            severity: variables.phaseSeverity
+          summary: variables.bucket
+          blocks:
+            - type: message
+              severity: warning
+              when: variables.phase == "Pending" && !has(related.storageClass) && object.spec.?storageClassName.hasValue()
+              text: '"StorageClass " + string(object.spec.storageClassName) + " was not found."'
+            - type: message
+              severity: warning
+              when: variables.phase == "Bound" && !has(related.secret)
+              text: '"The claim is Bound but its Secret is missing in this namespace."'
+            - type: fields
+              items:
+                - label: Phase
+                  type: status
+                  value: variables.phase
+                  severity: variables.phaseSeverity
+                - label: Bucket
+                  mono: true
+                  copy: true
+                  value: variables.bucket
+                - label: StorageClass
+                  value: object.spec.?storageClassName
+                  link: ref("storage.k8s.io", "StorageClass", string(object.spec.?storageClassName.orValue("")))
+                - label: Object store
+                  value: related.?storageClass.?parameters.?objectStoreName
+                  link: >-
+                    ref("ceph.rook.io", "CephObjectStore", string(related.storageClass.parameters.?objectStoreNamespace.orValue(ns)),
+                        string(related.storageClass.parameters.?objectStoreName.orValue("")))
+                - label: ObjectBucket
+                  value: object.spec.?objectBucketName
+                - label: Max objects
+                  value: object.spec.?additionalConfig.?maxObjects
+                - label: Max size
+                  value: object.spec.?additionalConfig.?maxSize
+        - title: Generated connection details
+          icon: link
+          summary: >-
+            (has(related.configMap) ? "ConfigMap" : "") + (has(related.configMap) && has(related.secret) ? " + " : "") +
+            (has(related.secret) ? "Secret" : "")
+          blocks:
+            - type: fields
+              items:
+                - label: ConfigMap
+                  value: related.?configMap.?metadata.?name
+                  link: ref("", "ConfigMap", object.metadata.name)
+                - label: ConfigMap keys
+                  value: related.?configMap.?data.orValue({}).map(k, k).sort().join(", ")
+                - label: Secret
+                  value: related.?secret.?metadata.?name
+                  link: ref("", "Secret", object.metadata.name)
+                - label: Secret keys
+                  value: related.?secret.?data.orValue({}).map(k, k).sort().join(", ")
+        - *conditionsSection
+
+  # -------------------------------------------------------- CephObjectStoreUser
+  ceph.rook.io/CephObjectStoreUser:
+    icon: person
+    variables:
+      phase: object.?status.?phase.orValue("")
+      phaseSeverity: 'variables.phase == "Ready" ? "ok" : variables.phase in ["Failure", "ReconcileFailed"] ? "error" : "info"'
+    columns:
+      - name: Phase
+        type: status
+        value: variables.phase
+      - name: Store
+        value: object.spec.?store
+      - name: Display name
+        value: object.spec.?displayName
+    panel:
+      generic: collapse
+      sections:
+        - title: Object store user
+          icon: person
+          badge:
+            text: 'variables.phase != "" ? variables.phase : "Unknown"'
+            severity: variables.phaseSeverity
+          blocks:
+            - type: fields
+              items:
+                - label: Store
+                  value: object.spec.?store
+                  link: ref("ceph.rook.io", "CephObjectStore", ns, string(object.spec.?store.orValue("")))
+                - label: Display name
+                  value: object.spec.?displayName
+                - label: Key Secret
+                  mono: true
+                  copy: true
+                  value: object.?status.?info.?secretName
+                - label: Max buckets
+                  value: object.spec.?quotas.?maxBuckets
+                - label: Max objects
+                  value: object.spec.?quotas.?maxObjects
+                - label: Max size
+                  value: object.spec.?quotas.?maxSize
+                - label: Capabilities
+                  value: object.spec.?capabilities.orValue({}).map(k, k + "=" + string(object.spec.capabilities[k])).sort().join(", ")
+        - *conditionsSection
+
+  # ------------------------------------------------------------------ CephClient
+  ceph.rook.io/CephClient:
+    icon: key
+    variables:
+      phase: object.?status.?phase.orValue("")
+      phaseSeverity: 'variables.phase == "Ready" ? "ok" : variables.phase == "Failure" ? "error" : "info"'
+    columns:
+      - name: Phase
+        type: status
+        value: variables.phase
+      - name: Caps
+        description: The Ceph capabilities of this client (spec.caps).
+        value: >-
+          object.spec.?caps.orValue({}).map(k, k + ": " + string(object.spec.caps[k])).sort().join("; ")
+    panel:
+      generic: collapse
+      sections:
+        - title: Client
+          icon: key
+          badge:
+            text: 'variables.phase != "" ? variables.phase : "Unknown"'
+            severity: variables.phaseSeverity
+          blocks:
+            - type: fields
+              items:
+                - label: Ceph user
+                  mono: true
+                  value: object.spec.?name.orValue("client." + object.metadata.name)
+                - label: Key Secret
+                  mono: true
+                  copy: true
+                  value: object.?status.?info.?secretName
+            - type: table
+              when: size(object.spec.?caps.orValue({})) > 0
+              rows: >-
+                object.spec.caps.map(k, {"daemon": k, "caps": string(object.spec.caps[k])}).sort()
+              columns:
+                - name: Daemon
+                  value: item.daemon
+                - name: Caps
+                  mono: true
+                  value: item.caps
+
+  # --------------------------------------------------- CephFilesystemSubVolumeGroup
+  ceph.rook.io/CephFilesystemSubVolumeGroup:
+    icon: folder
+    variables:
+      phase: object.?status.?phase.orValue("")
+      phaseSeverity: 'variables.phase == "Ready" ? "ok" : variables.phase == "Failure" ? "error" : "info"'
+    columns:
+      - name: Phase
+        type: status
+        value: variables.phase
+      - name: Filesystem
+        value: object.spec.?filesystemName
+      - name: Data pool
+        value: object.spec.?dataPoolName
+      - name: Quota
+        type: quantity
+        value: object.spec.?quota
+    panel:
+      generic: collapse
+      sections:
+        - title: Subvolume group
+          icon: folder
+          badge:
+            text: 'variables.phase != "" ? variables.phase : "Unknown"'
+            severity: variables.phaseSeverity
+          blocks:
+            - type: fields
+              items:
+                - label: Filesystem
+                  value: object.spec.?filesystemName
+                  link: ref("ceph.rook.io", "CephFilesystem", ns, string(object.spec.?filesystemName.orValue("")))
+                - label: Group name
+                  mono: true
+                  value: object.spec.?name.orValue(object.metadata.name)
+                - label: Data pool
+                  value: object.spec.?dataPoolName
+                - label: Quota
+                  type: quantity
+                  value: object.spec.?quota
+                - label: Pinning
+                  value: >-
+                    object.spec.?pinning.orValue({}).map(k, k + "=" + string(object.spec.pinning[k])).sort().join(", ")
+                - label: Message
+                  value: object.?status.?message
+        - *conditionsSection
+
+  # ------------------------------------------------- CephBlockPoolRadosNamespace
+  ceph.rook.io/CephBlockPoolRadosNamespace:
+    icon: folder
+    variables:
+      phase: object.?status.?phase.orValue("")
+      phaseSeverity: 'variables.phase == "Ready" ? "ok" : variables.phase == "Failure" ? "error" : "info"'
+    columns:
+      - name: Phase
+        type: status
+        value: variables.phase
+      - name: Block pool
+        value: object.spec.?blockPoolName
+      - name: Mirroring
+        value: object.spec.?mirroring.?mode
+    panel:
+      generic: collapse
+      sections:
+        - title: RADOS namespace
+          icon: folder
+          badge:
+            text: 'variables.phase != "" ? variables.phase : "Unknown"'
+            severity: variables.phaseSeverity
+          blocks:
+            - type: fields
+              items:
+                - label: Block pool
+                  value: object.spec.?blockPoolName
+                  link: ref("ceph.rook.io", "CephBlockPool", ns, string(object.spec.?blockPoolName.orValue("")))
+                - label: Namespace name
+                  mono: true
+                  value: object.spec.?name.orValue(object.metadata.name)
+                - label: Cluster ID
+                  mono: true
+                  value: object.spec.?clusterID
+                - label: Mirroring mode
+                  value: object.spec.?mirroring.?mode
+                - label: Message
+                  value: object.?status.?message
+        - *conditionsSection
+
+  # --------------------------------------------------------------------- CephNFS
+  ceph.rook.io/CephNFS:
+    icon: lan
+    variables:
+      phase: object.?status.?phase.orValue("")
+      phaseSeverity: 'variables.phase == "Ready" ? "ok" : variables.phase == "Failure" ? "error" : "info"'
+      active: object.spec.?server.?active.orValue(1)
+      running: size(related.pods.filter(p, p.?status.?phase.orValue("") == "Running"))
+    related:
+      pods:
+        kind: /Pod
+        selector: '{"app": "rook-ceph-nfs", "ceph_nfs": object.metadata.name}'
+    columns:
+      - name: Phase
+        type: status
+        value: variables.phase
+      - name: Servers
+        type: number
+        description: spec.server.active, the number of NFS-Ganesha servers.
+        value: object.spec.?server.?active
+    panel:
+      generic: collapse
+      sections:
+        - title: NFS
+          icon: lan
+          badge:
+            text: 'variables.phase != "" ? variables.phase : "Unknown"'
+            severity: variables.phaseSeverity
+          summary: string(variables.running) + " of " + string(variables.active) + " servers running"
+          blocks:
+            - type: message
+              severity: warning
+              when: variables.running < variables.active
+              text: 'string(variables.running) + " of " + string(variables.active) + " NFS server Pods are running."'
+            - type: fields
+              items:
+                - label: Servers
+                  type: number
+                  value: variables.active
+                - label: Hostnetwork
+                  type: bool
+                  value: object.spec.?server.?hostNetwork
+                - label: Message
+                  value: object.?status.?message
+        - title: NFS server Pods
+          icon: memory
+          summary: string(size(related.pods))
+          blocks: *podBlocks
+        - *conditionsSection
+
+  ceph.rook.io/CephObjectRealm:
+    icon: public
+    variables:
+      phase: object.?status.?phase.orValue("")
+      phaseSeverity: 'variables.phase == "Ready" ? "ok" : variables.phase == "Failure" ? "error" : "info"'
+    columns:
+      - name: Phase
+        type: status
+        value: variables.phase
+      - name: Default
+        type: bool
+        value: object.spec.?defaultRealm
+    panel:
+      generic: collapse
+      sections:
+        - title: Realm
+          icon: public
+          badge:
+            text: 'variables.phase != "" ? variables.phase : "Unknown"'
+            severity: variables.phaseSeverity
+          blocks:
+            - type: fields
+              items:
+                - label: Phase
+                  type: status
+                  value: variables.phase
+                  severity: variables.phaseSeverity
+                - label: Default realm
+                  type: bool
+                  value: object.spec.?defaultRealm
+                - label: Pull endpoint
+                  type: url
+                  value: object.spec.?pull.?endpoint
+        - *conditionsSection
+
+  ceph.rook.io/CephObjectZoneGroup:
+    icon: public
+    variables:
+      phase: object.?status.?phase.orValue("")
+      phaseSeverity: 'variables.phase == "Ready" ? "ok" : variables.phase == "Failure" ? "error" : "info"'
+    columns:
+      - name: Phase
+        type: status
+        value: variables.phase
+      - name: Realm
+        value: object.spec.?realm
+    panel:
+      generic: collapse
+      sections:
+        - title: Zone group
+          icon: public
+          badge:
+            text: 'variables.phase != "" ? variables.phase : "Unknown"'
+            severity: variables.phaseSeverity
+          blocks:
+            - type: fields
+              items:
+                - label: Phase
+                  type: status
+                  value: variables.phase
+                  severity: variables.phaseSeverity
+                - label: Realm
+                  value: object.spec.?realm
+                  link: ref("ceph.rook.io", "CephObjectRealm", ns, string(object.spec.?realm.orValue("")))
+        - *conditionsSection
+
+  ceph.rook.io/CephObjectZone:
+    icon: public
+    variables:
+      phase: object.?status.?phase.orValue("")
+      phaseSeverity: 'variables.phase == "Ready" ? "ok" : variables.phase == "Failure" ? "error" : "info"'
+    columns:
+      - name: Phase
+        type: status
+        value: variables.phase
+      - name: Zone group
+        value: object.spec.?zoneGroup
+      - name: Endpoints
+        value: object.spec.?customEndpoints.orValue([]).join(", ")
+    panel:
+      generic: collapse
+      sections:
+        - title: Zone
+          icon: public
+          badge:
+            text: 'variables.phase != "" ? variables.phase : "Unknown"'
+            severity: variables.phaseSeverity
+          blocks:
+            - type: fields
+              items:
+                - label: Phase
+                  type: status
+                  value: variables.phase
+                  severity: variables.phaseSeverity
+                - label: Zone group
+                  value: object.spec.?zoneGroup
+                  link: ref("ceph.rook.io", "CephObjectZoneGroup", ns, string(object.spec.?zoneGroup.orValue("")))
+                - label: Custom endpoints
+                  value: object.spec.?customEndpoints.orValue([]).join(", ")
+                - label: Keep pools on delete
+                  type: bool
+                  value: object.spec.?preservePoolsOnDelete
+        - *conditionsSection
+
+  # A CephConnection (ceph-csi operator) has no status: only the monitors it points at.
+  csi.ceph.io/CephConnection:
+    icon: link
+    columns:
+      - name: Monitors
+        type: number
+        value: size(object.spec.?monitors.orValue([]))
+    panel:
+      generic: collapse
+      sections:
+        - title: Connection
+          icon: link
+          summary: string(size(object.spec.?monitors.orValue([]))) + " monitors"
+          blocks:
+            - type: chips
+              items: object.spec.?monitors.orValue([])

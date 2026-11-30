@@ -1,0 +1,86 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: ceph.rook.io/CephObjectStore rook-ceph/my-public
+columns:
+  - name: Phase
+    value: Ready
+  - name: Endpoint
+    value: https://rook-ceph-rgw-my-public.rook-ceph.svc:443
+  - name: Gateways
+    value: 2
+  - name: Data pool
+    value: ""
+  - name: Zone
+    value: my-zone
+panel:
+  refresh: 5
+  sections:
+    - badge:
+        severity: ok
+        text: Ready
+      blocks:
+        - severity: warning
+          text: 0 of 2 gateway Pods are running.
+          type: message
+        - items:
+            - label: Phase
+              severity: ok
+              type: status
+              value: Ready
+            - label: Gateway instances
+              severity: warning
+              type: text
+              value: 0 running of 2
+            - label: Port
+              type: text
+              value: 80
+            - label: Secure port
+              type: text
+              value: 443
+            - label: Advertised endpoint
+              type: url
+              value: https://s3.example.com:443
+            - label: Zone
+              type: text
+              value: my-zone
+          type: fields
+        - columns:
+            - mono: true
+              name: Endpoint
+              type: url
+          limit: 20
+          rows:
+            - - value: https://rook-ceph-rgw-my-public.rook-ceph.svc:443
+            - - value: http://rook-ceph-rgw-my-public.rook-ceph.svc:80
+          total: 2
+          type: table
+      icon: cloud
+      summary: 0 of 2 gateways running
+      title: Object store
+    - blocks:
+        - columns:
+            - name: Pod
+              type: text
+            - name: Ready
+              type: text
+            - name: Phase
+              type: status
+            - name: Restarts
+              type: number
+            - name: Node
+              type: text
+          empty: No Pods found with the Rook labels.
+          limit: 20
+          rows: []
+          total: 0
+          type: table
+      icon: memory
+      summary: "0"
+      title: Gateway Pods
+    - blocks:
+        - empty: No bucket StorageClass uses this store.
+          items: []
+          type: links
+      icon: layers
+      summary: "0"
+      title: StorageClasses
+status: 'Object stores: 1 · failing: 0'

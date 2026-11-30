@@ -1,0 +1,220 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: autoscaling.k8s.io/VerticalPodAutoscaler shop/web
+columns:
+  - name: Target
+    value: Deployment/web
+  - name: Mode
+    value: Auto
+  - name: Provided
+    value: Provided
+  - name: Recommended
+    value: 2 containers
+panel:
+  refresh: 5
+  sections:
+    - badge:
+        severity: ok
+        text: Auto
+      blocks:
+        - severity: warning
+          text: The recommendation is based on less than 8 days of history
+          title: Low confidence
+          type: message
+        - severity: warning
+          text: HPA web scales Deployment/web on CPU or memory. Both autoscalers then react to the same signal, and their changes can fight each other. Use Off here, or scale the HPA on other metrics.
+          title: A HorizontalPodAutoscaler uses CPU or memory on the same workload
+          type: message
+        - items:
+            - label: Target
+              link:
+                group: apps
+                kind: Deployment
+                name: web
+                namespace: shop
+              type: text
+              value: Deployment/web
+            - label: Update mode
+              severity: ok
+              type: status
+              value: Auto
+            - label: Min replicas
+              type: number
+              value: 2
+            - label: Recommendation provided
+              severity: ok
+              type: status
+              value: "True"
+          type: fields
+      icon: tune
+      summary: Recommendation provided
+      title: Vertical autoscaling
+    - blocks:
+        - columns:
+            - name: Container
+              type: text
+            - name: Resource
+              type: text
+            - mono: true
+              name: Requests now
+              type: text
+            - mono: true
+              name: Lower
+              type: text
+            - mono: true
+              name: Target
+              type: text
+            - mono: true
+              name: Upper
+              type: text
+            - mono: true
+              name: Uncapped
+              type: text
+            - detail: true
+              name: Change
+              type: text
+          limit: 40
+          rows:
+            - - value: app
+              - value: CPU
+              - value: 100m
+              - value: 120m
+              - value: 250m
+              - value: 600m
+              - value: 250m
+              - severity: warning
+                value: requests 100m → recommends 250m
+            - - value: app
+              - value: Memory
+              - value: 128Mi
+              - value: 150Mi
+              - value: 262144k
+              - value: 512Mi
+              - value: 262144k
+              - severity: warning
+                value: requests 128Mi → recommends 262144k
+            - - value: sidecar
+              - value: CPU
+              - value: 50m
+              - value: 20m
+              - value: 25m
+              - value: 80m
+              - value: 25m
+              - severity: ok
+                value: requests 50m → recommends 25m
+            - - value: sidecar
+              - value: Memory
+              - value: 64Mi
+              - value: 40Mi
+              - value: 50Mi
+              - value: 120Mi
+              - value: 50Mi
+              - severity: ok
+                value: requests 64Mi → recommends 50Mi
+          total: 4
+          type: table
+      icon: speed
+      summary: 2 containers
+      title: Recommendations
+    - blocks:
+        - columns:
+            - name: Container
+              type: text
+            - name: Mode
+              type: status
+            - mono: true
+              name: Min allowed
+              type: text
+            - mono: true
+              name: Max allowed
+              type: text
+            - name: Resources
+              type: text
+            - name: Values
+              type: text
+          limit: 20
+          rows:
+            - - value: app
+              - severity: ok
+                value: Auto
+              - value: cpu=50m, memory=64Mi
+              - value: cpu=2, memory=2Gi
+              - value: cpu, memory
+              - value: RequestsOnly
+            - - value: sidecar
+              - severity: neutral
+                value: "Off"
+              - value: ""
+              - value: ""
+              - value: cpu, memory
+              - value: RequestsAndLimits
+          total: 2
+          type: table
+      icon: rule
+      summary: "2"
+      title: Resource policy
+    - blocks:
+        - items:
+            - label: Update mode
+              type: text
+              value: Auto
+            - label: Min replicas
+              type: number
+              value: 2
+          type: fields
+        - columns:
+            - name: Eviction requires
+              type: text
+            - name: For resources
+              type: text
+          limit: 20
+          rows:
+            - - value: TargetHigherThanRequests
+              - value: cpu, memory
+          total: 1
+          type: table
+      icon: restart_alt
+      title: Update policy
+    - blocks:
+        - conditions:
+            - lastTransitionTime: "2025-09-01T01:00:00Z"
+              status: "True"
+              type: RecommendationProvided
+            - lastTransitionTime: "2025-12-31T00:00:00Z"
+              message: The recommendation is based on less than 8 days of history
+              reason: LowConfidence
+              status: "True"
+              type: LowConfidence
+          type: conditions
+      collapsed: true
+      icon: fact_check
+      title: Conditions
+actions:
+  - body:
+      spec:
+        updatePolicy:
+          updateMode: Auto
+    dangerous: false
+    icon: tune
+    id: set-mode
+    inputs:
+      - default: Auto
+        label: Update mode
+        name: mode
+        options:
+          - "Off"
+          - Initial
+          - Recreate
+          - InPlaceOrRecreate
+          - Auto
+        type: enum
+    label: Set update mode…
+    message: Changes spec.updatePolicy.updateMode. Off only records recommendations. Initial applies them to new Pods. Recreate and Auto may evict running Pods to apply them; InPlaceOrRecreate resizes in place when it can, and evicts when it can't.
+    patchType: merge
+    type: patch
+alerts:
+  - id: low-confidence
+    message: 'Low confidence: The recommendation is based on less than 8 days of history'
+    section: workloads
+    severity: warning
+    since: "2025-12-31T00:00:00Z"
+status: 'VPAs: 1 · without recommendations: 0 · low confidence: 1 · misconfigured: 0 · recommend only (Off): 0 (warning)'

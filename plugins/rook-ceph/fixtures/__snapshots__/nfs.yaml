@@ -1,0 +1,55 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: ceph.rook.io/CephNFS rook-ceph/my-nfs
+columns:
+  - name: Phase
+    value: Ready
+  - name: Servers
+    value: 2
+panel:
+  refresh: 5
+  sections:
+    - badge:
+        severity: ok
+        text: Ready
+      blocks:
+        - severity: warning
+          text: 1 of 2 NFS server Pods are running.
+          type: message
+        - items:
+            - label: Servers
+              type: number
+              value: 2
+          type: fields
+      icon: lan
+      summary: 1 of 2 servers running
+      title: NFS
+    - blocks:
+        - columns:
+            - name: Pod
+              type: text
+            - name: Ready
+              type: text
+            - name: Phase
+              type: status
+            - name: Restarts
+              type: number
+            - name: Node
+              type: text
+          empty: No Pods found with the Rook labels.
+          limit: 20
+          rows:
+            - - link:
+                  group: ""
+                  kind: Pod
+                  name: rook-ceph-nfs-my-nfs-a-6b8c7d9f5-ccccc
+                  namespace: rook-ceph
+                value: rook-ceph-nfs-my-nfs-a-6b8c7d9f5-ccccc
+              - value: 1/1
+              - value: Running
+              - value: 0
+              - value: node-1
+          total: 1
+          type: table
+      icon: memory
+      summary: "1"
+      title: NFS server Pods

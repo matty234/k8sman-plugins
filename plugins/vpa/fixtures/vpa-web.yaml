@@ -1,0 +1,97 @@
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: web
+  namespace: shop
+  uid: 11111111-0000-0000-0000-000000000001
+  creationTimestamp: "2025-09-01T00:00:00Z"
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: web
+  updatePolicy:
+    updateMode: Auto
+    minReplicas: 2
+    evictionRequirements:
+      - resources: [cpu, memory]
+        changeRequirement: TargetHigherThanRequests
+  resourcePolicy:
+    containerPolicies:
+      - containerName: app
+        minAllowed: {cpu: 50m, memory: 64Mi}
+        maxAllowed: {cpu: "2", memory: 2Gi}
+        controlledResources: [cpu, memory]
+        controlledValues: RequestsOnly
+      - containerName: sidecar
+        mode: "Off"
+status:
+  conditions:
+    - type: RecommendationProvided
+      status: "True"
+      lastTransitionTime: "2025-09-01T01:00:00Z"
+    - type: LowConfidence
+      status: "True"
+      lastTransitionTime: "2025-12-31T00:00:00Z"
+      reason: LowConfidence
+      message: The recommendation is based on less than 8 days of history
+  recommendation:
+    containerRecommendations:
+      - containerName: app
+        lowerBound: {cpu: 120m, memory: 150Mi}
+        target: {cpu: 250m, memory: 262144k}
+        upperBound: {cpu: 600m, memory: 512Mi}
+        uncappedTarget: {cpu: 250m, memory: 262144k}
+      - containerName: sidecar
+        lowerBound: {cpu: 20m, memory: 40Mi}
+        target: {cpu: 25m, memory: 50Mi}
+        upperBound: {cpu: 80m, memory: 120Mi}
+        uncappedTarget: {cpu: 25m, memory: 50Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: shop
+  uid: 33333333-0000-0000-0000-000000000001
+  creationTimestamp: "2025-09-01T00:00:00Z"
+spec:
+  replicas: 3
+  selector:
+    matchLabels: {app: web}
+  template:
+    metadata:
+      labels: {app: web}
+    spec:
+      containers:
+        - name: app
+          image: shop/web:1.4.2
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 256Mi}
+        - name: sidecar
+          image: envoyproxy/envoy:v1.30
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: web
+  namespace: shop
+  uid: 44444444-0000-0000-0000-000000000001
+  creationTimestamp: "2025-09-01T00:00:00Z"
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: web
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

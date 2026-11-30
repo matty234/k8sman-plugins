@@ -39,10 +39,14 @@ objects around them.
 - **Templates** for the New Resource editor: a VM from a containerDisk, a VM
   with a DataVolumeTemplate that imports a cloud image, DataVolumes (HTTP
   import, blank), a snapshot, a restore, an instance type and a migration.
-- **Usage** needs the Prometheus integration scraping KubeVirt
+- **Usage** (current CPU, memory, network, disk and vCPU wait) and **Usage
+  history** (charts of the same with the app's range picker and the
+  object's events: CPU against the vCPUs, memory used, resident and the
+  domain's total, network receive/transmit, disk throughput and IOPS, vCPU
+  wait) need the Prometheus integration scraping KubeVirt
   (`kubevirt_vmi_*` metrics, labelled `name` and `namespace`).
 
 Permissions: reads the kinds above and Pods, patches `VirtualMachine`, calls
 the `restart`, `migrate`, `pause` and `unpause` subresources, creates
 `VirtualMachineSnapshot`s, runs `virtctl` (VNC only), and queries Prometheus.
-Needs k8sman 0.2.20 or later.
+Needs k8sman 0.2.26 or later (history charts).

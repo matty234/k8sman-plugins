@@ -1,0 +1,451 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/matty234/k8sman/main/schema/plugin.v1.json
+#
+# VerticalPodAutoscalers (autoscaling.k8s.io/v1): update mode, recommendation
+# state, per-container recommendations compared with the target workload's
+# current requests, resource policy, alerts, a status line, and an action to
+# change the update mode. VerticalPodAutoscalerCheckpoints are read-only.
+# Only VerticalPodAutoscalers are patched; nothing runs a command.
+# Without a cluster: k8sman-server plugin test plugins/vpa
+apiVersion: k8sman.dev/v1
+id: vpa
+name: Vertical Pod Autoscaler
+version: 1.0.0
+description: Update mode, recommendations compared with current requests, resource policy and alerts for VerticalPodAutoscalers, and an action to change the update mode.
+authors: [k8sman community]
+homepage: https://github.com/kubernetes/autoscaler/tree/master/vertical-pod-autoscaler
+minAppVersion: "0.2.17"
+
+permissions:
+  read:
+    - autoscaling.k8s.io/VerticalPodAutoscaler
+    - autoscaling.k8s.io/VerticalPodAutoscalerCheckpoint
+    - apps/Deployment                    # the workloads a VPA targets
+    - apps/StatefulSet
+    - apps/DaemonSet
+    - autoscaling/HorizontalPodAutoscaler   # HPAs on the same workload
+  patch:
+    - autoscaling.k8s.io/VerticalPodAutoscaler
+
+kinds:
+  autoscaling.k8s.io/VerticalPodAutoscaler:
+    version: v1
+    icon: tune
+    variables:
+      mode: object.spec.?updatePolicy.?updateMode.orValue("Auto")
+      provided: condition(object, "RecommendationProvided")
+      lowConfidence: condition(object, "LowConfidence")
+      unsupported: condition(object, "ConfigUnsupported")
+      noPods: condition(object, "NoPodsMatched")
+      fetching: condition(object, "FetchingHistory")
+      recs: object.?status.?recommendation.?containerRecommendations.orValue([])
+      # No recommendation yet, and not for the first 10 minutes of the VPA's life
+      # (or of the condition): the recommender needs a little history.
+      noRec: >-
+        variables.provided.?status.orValue("") != "True" &&
+        age(variables.provided.?lastTransitionTime.orValue(object.metadata.creationTimestamp)) > duration("10m")
+      lowConf: variables.lowConfidence.?status.orValue("") == "True"
+      badConfig: >-
+        variables.unsupported.?status.orValue("") == "True" ||
+        variables.noPods.?status.orValue("") == "True"
+      isFetching: variables.fetching.?status.orValue("") == "True"
+      targetKind: object.spec.targetRef.kind
+      targetGroup: >-
+        object.spec.targetRef.?apiVersion.orValue("").split("/").size() > 1
+          ? object.spec.targetRef.apiVersion.split("/")[0] : ""
+      target: object.spec.targetRef.kind + "/" + object.spec.targetRef.name
+      # cpu and memory of the first container's target, or the number of containers.
+      compact: >-
+        size(variables.recs) == 0 ? "" :
+        size(variables.recs) > 1 ? string(size(variables.recs)) + " containers" :
+        variables.recs[0].?target.?cpu.orValue("-") + " / " + variables.recs[0].?target.?memory.orValue("-")
+      # Only for the panel: the workload found through spec.targetRef, if any.
+      workload: related.?deployment.or(related.?statefulSet).or(related.?daemonSet)
+      wlContainers: variables.workload.orValue({}).?spec.?template.?spec.?containers.orValue([])
+      # One row per container and resource: bounds, target, and the current request.
+      rows: >-
+        variables.recs.map(c, ["cpu", "memory"].filter(r, r in c.?target.orValue({})).map(r, {
+          "container": c.containerName,
+          "resource": r,
+          "cur": variables.wlContainers.filter(w, w.name == c.containerName)
+                   .map(w, w.?resources.?requests.orValue({})[?r].orValue("")).join(""),
+          "lower": c.?lowerBound.orValue({})[?r].orValue(""),
+          "target": c.target[r],
+          "upper": c.?upperBound.orValue({})[?r].orValue(""),
+          "uncapped": c.?uncappedTarget.orValue({})[?r].orValue("")
+        })).flatten()
+      # The panel flags a HPA on the same workload that scales on CPU or memory.
+      cpuMemHpas: >-
+        related.hpas.filter(h, size(h.spec.?metrics.orValue([])) == 0 ||
+          h.spec.metrics.exists(m, m.type in ["Resource", "ContainerResource"] &&
+            m.?resource.?name.orValue(m.?containerResource.?name.orValue("")) in ["cpu", "memory"]))
+    related:
+      deployment:
+        kind: apps/Deployment
+        name: object.spec.targetRef.name
+        when: 'object.spec.targetRef.kind == "Deployment"'
+      statefulSet:
+        kind: apps/StatefulSet
+        name: object.spec.targetRef.name
+        when: 'object.spec.targetRef.kind == "StatefulSet"'
+      daemonSet:
+        kind: apps/DaemonSet
+        name: object.spec.targetRef.name
+        when: 'object.spec.targetRef.kind == "DaemonSet"'
+      hpas:
+        kind: autoscaling/HorizontalPodAutoscaler
+        filter: >-
+          item.spec.scaleTargetRef.kind == object.spec.targetRef.kind &&
+          item.spec.scaleTargetRef.name == object.spec.targetRef.name
+
+    # The CRD's own CPU and Mem columns give way to one compact Recommended column.
+    hideColumns: [cpu, mem]
+    columns:
+      - name: Target
+        description: The workload the VPA scales, kind/name.
+        value: variables.target
+      - name: Mode
+        type: status
+        description: spec.updatePolicy.updateMode; Auto when it is not set. Off only recommends.
+        value: variables.mode
+      - name: Provided
+        type: status
+        description: RecommendationProvided; Pending until the recommender has enough history.
+        value: >-
+          variables.provided.?status.orValue("") == "True" ? "Provided" :
+          variables.provided.hasValue() ? string(variables.provided.?reason.orValue("None")) : "Pending"
+      - name: Recommended
+        description: CPU / memory target of the first container, or the number of containers.
+        value: variables.compact
+
+    actions:
+      - id: set-mode
+        label: Set update mode…
+        icon: tune
+        dangerous: false
+        message: >-
+          Changes spec.updatePolicy.updateMode. Off only records recommendations.
+          Initial applies them to new Pods. Recreate and Auto may evict running Pods
+          to apply them; InPlaceOrRecreate resizes in place when it can, and evicts
+          when it can't.
+        inputs:
+          - name: mode
+            label: Update mode
+            type: enum
+            options: [Off, Initial, Recreate, InPlaceOrRecreate, Auto]
+            default: variables.mode
+        patch:
+          type: merge
+          body: '{"spec": {"updatePolicy": {"updateMode": input.mode}}}'
+
+    alerts:
+      - id: no-recommendation
+        label: VPAs without a recommendation
+        severity: warning
+        section: workloads
+        when: variables.noRec
+        message: >-
+          "No recommendation yet: " +
+          string(variables.provided.?reason.orValue("RecommendationProvided is not set")) +
+          (variables.provided.?message.orValue("") != "" ? " (" + string(variables.provided.?message.orValue("")) + ")" : "")
+        since: variables.provided.?lastTransitionTime.orValue(object.metadata.creationTimestamp)
+      - id: low-confidence
+        label: VPAs with low confidence
+        severity: warning
+        section: workloads
+        when: variables.lowConf
+        message: >-
+          "Low confidence: " + string(variables.lowConfidence.?message.orValue("the recommendation rests on little history"))
+        since: variables.lowConfidence.?lastTransitionTime.orValue(object.metadata.creationTimestamp)
+      - id: config
+        label: VPAs with a configuration problem
+        severity: warning
+        section: workloads
+        when: variables.badConfig
+        message: >-
+          variables.unsupported.?status.orValue("") == "True"
+            ? "ConfigUnsupported: " + string(variables.unsupported.?message.orValue(""))
+            : "NoPodsMatched: " + string(variables.noPods.?message.orValue("no Pods match the target"))
+        since: >-
+          variables.unsupported.?status.orValue("") == "True"
+            ? variables.unsupported.?lastTransitionTime.orValue(object.metadata.creationTimestamp)
+            : variables.noPods.?lastTransitionTime.orValue(object.metadata.creationTimestamp)
+      - id: fetching-history
+        label: VPAs fetching history
+        severity: info
+        section: workloads
+        when: variables.isFetching
+        message: '"Loading history from Prometheus: " + string(variables.fetching.?message.orValue(""))'
+        since: variables.fetching.?lastTransitionTime.orValue(object.metadata.creationTimestamp)
+
+    status:
+      label: VPAs
+      counts:
+        - label: without recommendations
+          severity: warning
+          when: variables.noRec
+        - label: low confidence
+          severity: warning
+          when: variables.lowConf
+        - label: misconfigured
+          severity: warning
+          when: variables.badConfig
+        - label: recommend only (Off)
+          severity: info
+          when: variables.mode == "Off"
+
+    panel:
+      generic: collapse
+      sections:
+        - title: Vertical autoscaling
+          icon: tune
+          badge:
+            text: variables.mode
+            severity: >-
+              variables.mode == "Off" ? "neutral" :
+              variables.mode == "Initial" ? "info" : "ok"
+          summary: >-
+            variables.provided.?status.orValue("") == "True" ? "Recommendation provided" : "No recommendation yet"
+          blocks:
+            - type: message
+              severity: warning
+              when: variables.badConfig
+              title: >-
+                variables.unsupported.?status.orValue("") == "True" ? "Configuration unsupported" : "No Pods matched"
+              text: >-
+                variables.unsupported.?status.orValue("") == "True"
+                  ? string(variables.unsupported.?message.orValue(""))
+                  : string(variables.noPods.?message.orValue("No Pods match the target."))
+            - type: message
+              severity: warning
+              when: variables.lowConf
+              title: '"Low confidence"'
+              text: string(variables.lowConfidence.?message.orValue("The recommendation rests on little history."))
+            - type: message
+              severity: info
+              when: variables.isFetching
+              title: '"Fetching history"'
+              text: string(variables.fetching.?message.orValue(""))
+            - type: message
+              severity: warning
+              when: variables.noRec
+              title: string(variables.provided.?reason.orValue("No recommendation"))
+              text: >-
+                string(variables.provided.?message.orValue("The recommender has not produced a recommendation yet; it needs some history of the target's Pods."))
+            - type: message
+              severity: warning
+              when: variables.mode != "Off" && size(variables.cpuMemHpas) > 0
+              title: '"A HorizontalPodAutoscaler uses CPU or memory on the same workload"'
+              text: >-
+                "HPA " + variables.cpuMemHpas.map(h, h.metadata.name).join(", ") +
+                " scales " + variables.target + " on CPU or memory. Both autoscalers then react to the same signal, and their changes can fight each other. Use Off here, or scale the HPA on other metrics."
+            - type: message
+              severity: info
+              when: >-
+                variables.targetKind in ["Deployment", "StatefulSet", "DaemonSet"] && !variables.workload.hasValue()
+              text: '"The target " + variables.target + " was not found in this namespace."'
+            - type: fields
+              items:
+                - label: Target
+                  value: variables.target
+                  link: ref(variables.targetGroup, variables.targetKind, object.spec.targetRef.name)
+                - label: Update mode
+                  type: status
+                  value: variables.mode
+                  severity: >-
+                    variables.mode == "Off" ? "neutral" : variables.mode == "Initial" ? "info" : "ok"
+                - label: Min replicas
+                  type: number
+                  value: object.spec.?updatePolicy.?minReplicas
+                - label: Recommendation provided
+                  type: status
+                  value: >-
+                    variables.provided.hasValue() ? string(variables.provided.?status.orValue("")) : "Pending"
+                  severity: >-
+                    variables.provided.?status.orValue("") == "True" ? "ok" : "warning"
+                - label: Recommended by
+                  value: object.spec.?recommenders.orValue([]).map(r, r.name).join(", ")
+        - title: Recommendations
+          icon: speed
+          when: size(variables.recs) > 0
+          summary: >-
+            string(size(variables.recs)) + (size(variables.recs) == 1 ? " container" : " containers")
+          blocks:
+            - type: table
+              rows: variables.rows
+              limit: 40
+              columns:
+                - name: Container
+                  value: item.container
+                - name: Resource
+                  value: 'item.resource == "cpu" ? "CPU" : "Memory"'
+                - name: Requests now
+                  type: text
+                  mono: true
+                  value: 'item.cur == "" ? "-" : item.cur'
+                - name: Lower
+                  mono: true
+                  value: item.lower
+                - name: Target
+                  mono: true
+                  value: item.target
+                - name: Upper
+                  mono: true
+                  value: item.upper
+                - name: Uncapped
+                  mono: true
+                  value: item.uncapped
+                - name: Change
+                  detail: true
+                  severity: >-
+                    item.cur == "" ? "neutral" :
+                    isQuantity(item.cur) && isQuantity(item.target) &&
+                      quantity(item.target).asApproximateFloat() > 1.5 * quantity(item.cur).asApproximateFloat() ? "warning" :
+                    isQuantity(item.cur) && isQuantity(item.target) &&
+                      quantity(item.target).asApproximateFloat() < 0.5 * quantity(item.cur).asApproximateFloat() ? "warning" : "ok"
+                  value: >-
+                    item.cur == "" ? "no current request found on the target workload" :
+                    "requests " + item.cur + " → recommends " + item.target
+        - title: Resource policy
+          icon: rule
+          when: size(object.spec.?resourcePolicy.?containerPolicies.orValue([])) > 0
+          summary: string(size(object.spec.resourcePolicy.containerPolicies))
+          blocks:
+            - type: table
+              rows: object.spec.resourcePolicy.containerPolicies
+              columns:
+                - name: Container
+                  value: item.?containerName.orValue("*")
+                - name: Mode
+                  type: status
+                  value: item.?mode.orValue("Auto")
+                  severity: 'item.?mode.orValue("Auto") == "Off" ? "neutral" : "ok"'
+                - name: Min allowed
+                  mono: true
+                  value: >-
+                    item.?minAllowed.orValue({}).map(k, k + "=" + string(item.minAllowed[k])).sort().join(", ")
+                - name: Max allowed
+                  mono: true
+                  value: >-
+                    item.?maxAllowed.orValue({}).map(k, k + "=" + string(item.maxAllowed[k])).sort().join(", ")
+                - name: Resources
+                  value: item.?controlledResources.orValue(["cpu", "memory"]).join(", ")
+                - name: Values
+                  value: item.?controlledValues.orValue("RequestsAndLimits")
+        - title: Update policy
+          icon: restart_alt
+          when: object.spec.?updatePolicy.hasValue()
+          blocks:
+            - type: fields
+              items:
+                - label: Update mode
+                  value: variables.mode
+                - label: Min replicas
+                  type: number
+                  value: object.spec.updatePolicy.?minReplicas
+            - type: table
+              when: size(object.spec.updatePolicy.?evictionRequirements.orValue([])) > 0
+              rows: object.spec.updatePolicy.evictionRequirements
+              columns:
+                - name: Eviction requires
+                  value: item.?changeRequirement.orValue("")
+                - name: For resources
+                  value: item.?resources.orValue([]).join(", ")
+        - title: Conditions
+          icon: fact_check
+          when: size(object.?status.?conditions.orValue([])) > 0
+          collapsed: true
+          blocks:
+            - type: conditions
+
+    templates:
+      - name: Recommend only (Off)
+        description: Record recommendations for a Deployment without changing any Pods
+        yaml: |
+          apiVersion: autoscaling.k8s.io/v1
+          kind: VerticalPodAutoscaler
+          metadata:
+            name: ${name:app}
+            namespace: ${namespace}
+          spec:
+            targetRef:
+              apiVersion: apps/v1
+              kind: Deployment
+              name: ${target:app}
+            updatePolicy:
+              updateMode: "Off"
+      - name: Auto with limits
+        description: Apply recommendations, within min and max bounds, keeping at least 2 replicas up
+        yaml: |
+          apiVersion: autoscaling.k8s.io/v1
+          kind: VerticalPodAutoscaler
+          metadata:
+            name: ${name:app}
+            namespace: ${namespace}
+          spec:
+            targetRef:
+              apiVersion: apps/v1
+              kind: Deployment
+              name: ${target:app}
+            updatePolicy:
+              updateMode: Auto
+              minReplicas: 2
+            resourcePolicy:
+              containerPolicies:
+                - containerName: "*"
+                  minAllowed:
+                    cpu: 50m
+                    memory: 64Mi
+                  maxAllowed:
+                    cpu: "2"
+                    memory: 2Gi
+                  controlledResources: ["cpu", "memory"]
+
+  autoscaling.k8s.io/VerticalPodAutoscalerCheckpoint:
+    version: v1
+    related:
+      vpa:
+        kind: autoscaling.k8s.io/VerticalPodAutoscaler
+        name: object.spec.vpaObjectName
+    columns:
+      - name: VPA
+        value: object.spec.?vpaObjectName
+      - name: Container
+        value: object.spec.?containerName
+      - name: Samples
+        type: number
+        description: status.totalSamplesCount, the samples behind the histogram.
+        value: object.?status.?totalSamplesCount
+      - name: Last update
+        type: age
+        value: object.?status.?lastUpdateTime
+    panel:
+      generic: collapse
+      sections:
+        - title: Checkpoint
+          icon: history
+          blocks:
+            - type: message
+              severity: warning
+              when: object.spec.?vpaObjectName.hasValue() && !has(related.vpa)
+              text: '"The VPA " + string(object.spec.vpaObjectName) + " no longer exists; this checkpoint is stale."'
+            - type: fields
+              items:
+                - label: VPA
+                  value: object.spec.?vpaObjectName
+                  link: ref("autoscaling.k8s.io", "VerticalPodAutoscaler", string(object.spec.?vpaObjectName.orValue("")))
+                - label: Container
+                  value: object.spec.?containerName
+                - label: Samples
+                  type: number
+                  value: object.?status.?totalSamplesCount
+                - label: First sample
+                  type: age
+                  value: object.?status.?firstSampleStart
+                - label: Last sample
+                  type: age
+                  value: object.?status.?lastSampleStart
+                - label: Last update
+                  type: age
+                  value: object.?status.?lastUpdateTime
+                - label: Version
+                  value: object.?status.?version

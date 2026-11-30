@@ -1,0 +1,52 @@
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: web-recommend
+  namespace: shop
+  uid: 11111111-0000-0000-0000-000000000002
+  creationTimestamp: "2025-12-01T00:00:00Z"
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: web
+  updatePolicy:
+    updateMode: "Off"
+status:
+  conditions:
+    - type: RecommendationProvided
+      status: "True"
+      lastTransitionTime: "2025-12-01T00:20:00Z"
+  recommendation:
+    containerRecommendations:
+      - containerName: app
+        lowerBound: {cpu: 90m, memory: 120Mi}
+        target: {cpu: 100m, memory: 128Mi}
+        upperBound: {cpu: 300m, memory: 400Mi}
+        uncappedTarget: {cpu: 100m, memory: 128Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: shop
+  uid: 33333333-0000-0000-0000-000000000001
+  creationTimestamp: "2025-09-01T00:00:00Z"
+spec:
+  replicas: 3
+  selector:
+    matchLabels: {app: web}
+  template:
+    metadata:
+      labels: {app: web}
+    spec:
+      containers:
+        - name: app
+          image: shop/web:1.4.2
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 256Mi}
+        - name: sidecar
+          image: envoyproxy/envoy:v1.30
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}

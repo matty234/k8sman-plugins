@@ -1,0 +1,82 @@
+apiVersion: ceph.rook.io/v1
+kind: CephCluster
+metadata:
+  name: rook-ceph
+  namespace: rook-ceph
+  creationTimestamp: "2025-06-01T09:00:00Z"
+spec:
+  cephVersion:
+    image: quay.io/ceph/ceph:v19.2.1
+    allowUnsupported: false
+  dataDirHostPath: /var/lib/rook
+  skipUpgradeChecks: false
+  mon:
+    count: 3
+    allowMultiplePerNode: false
+  mgr:
+    count: 2
+    allowMultiplePerNode: false
+  dashboard:
+    enabled: true
+    ssl: true
+  monitoring:
+    enabled: true
+  network:
+    connections:
+      encryption:
+        enabled: false
+  crashCollector:
+    disable: false
+  storage:
+    useAllNodes: true
+    useAllDevices: true
+status:
+  ceph:
+    capacity:
+      bytesAvailable: 3708000000000
+      bytesTotal: 6442450944000
+      bytesUsed: 2734000000000
+      lastUpdated: "2025-12-31T23:59:30Z"
+    fsid: 00000000-0000-0000-0000-000000000000
+    health: HEALTH_OK
+    lastChanged: "2025-12-20T08:00:00Z"
+    lastChecked: "2025-12-31T23:59:30Z"
+    versions:
+      mgr: {"ceph version 19.2.1 (58a7fab8be0a062d730ad7da874972fd3fba59fb) squid (stable)": 2}
+      mon: {"ceph version 19.2.1 (58a7fab8be0a062d730ad7da874972fd3fba59fb) squid (stable)": 3}
+      osd: {"ceph version 19.2.1 (58a7fab8be0a062d730ad7da874972fd3fba59fb) squid (stable)": 6}
+      mds: {"ceph version 19.2.1 (58a7fab8be0a062d730ad7da874972fd3fba59fb) squid (stable)": 2}
+      overall: {"ceph version 19.2.1 (58a7fab8be0a062d730ad7da874972fd3fba59fb) squid (stable)": 13}
+  conditions:
+    - type: Ready
+      status: "True"
+      reason: ClusterCreated
+      message: Cluster created successfully
+      lastHeartbeatTime: "2025-12-31T23:59:30Z"
+      lastTransitionTime: "2025-06-01T09:20:00Z"
+  message: Cluster created successfully
+  observedGeneration: 4
+  phase: Ready
+  state: Created
+  storage:
+    deviceClasses:
+      - name: ssd
+    osd:
+      storeType:
+        bluestore: 6
+  version:
+    image: quay.io/ceph/ceph:v19.2.1
+    version: 19.2.1-0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: rook-ceph-mon-a-6f9c8d7b5-abcde
+  namespace: rook-ceph
+  labels: {app: rook-ceph-mon, rook_cluster: rook-ceph}
+spec:
+  nodeName: node-1
+  containers: [{name: mon}]
+status:
+  phase: Running
+  containerStatuses: [{name: mon, ready: true, restartCount: 0}]

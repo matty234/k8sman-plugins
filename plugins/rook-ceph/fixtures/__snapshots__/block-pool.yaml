@@ -1,0 +1,109 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: ceph.rook.io/CephBlockPool rook-ceph/replicapool
+columns:
+  - name: Phase
+    value: Ready
+  - name: Replication
+    value: 3x replicated
+  - name: Failure domain
+    value: host
+  - name: Device class
+    value: ssd
+  - name: Mirroring
+    value: true
+  - name: Compression
+    value: none
+panel:
+  refresh: 5
+  sections:
+    - badge:
+        severity: ok
+        text: Ready
+      blocks:
+        - format: percent
+          label: Pool usage (Prometheus)
+          max: 100
+          type: bar
+          value: 71.4
+        - items:
+            - label: Pool name
+              mono: true
+              type: text
+              value: replicapool
+            - label: Phase
+              severity: ok
+              type: status
+              value: Ready
+            - label: Replication
+              type: text
+              value: 3x replicated
+            - label: Failure domain
+              type: text
+              value: host
+            - label: Device class
+              type: text
+              value: ssd
+            - label: Compression
+              type: text
+              value: none
+          type: fields
+      icon: block
+      summary: 3x replicated
+      title: Block pool
+    - badge:
+        severity: info
+        text: Enabled
+      blocks:
+        - items:
+            - label: Mode
+              type: text
+              value: image
+            - label: Peers
+              type: text
+              value: "0"
+            - label: Mirroring health
+              type: status
+              value: OK
+            - label: Daemon health
+              type: status
+              value: OK
+            - label: Image health
+              type: status
+              value: OK
+          type: fields
+      icon: sync_alt
+      title: Mirroring
+    - blocks:
+        - empty: No StorageClass uses this pool.
+          items:
+            - group: storage.k8s.io
+              kind: StorageClass
+              name: rook-ceph-block
+              namespace: ""
+          type: links
+      icon: layers
+      summary: "1"
+      title: StorageClasses
+    - blocks:
+        - items:
+            - group: ceph.rook.io
+              kind: CephBlockPoolRadosNamespace
+              name: team-a
+              namespace: rook-ceph
+          type: links
+      icon: folder
+      summary: "1"
+      title: RADOS namespaces
+    - blocks:
+        - conditions:
+            - lastHeartbeatTime: "2025-12-31T23:59:00Z"
+              lastTransitionTime: "2025-06-01T09:31:00Z"
+              message: Successfully configured CephBlockPool
+              reason: ReconcileSucceeded
+              status: "True"
+              type: Ready
+          type: conditions
+      collapsed: true
+      icon: fact_check
+      title: Conditions
+status: 'Block pools: 1 · failing: 0'

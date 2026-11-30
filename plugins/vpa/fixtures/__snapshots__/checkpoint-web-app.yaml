@@ -1,0 +1,45 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: autoscaling.k8s.io/VerticalPodAutoscalerCheckpoint shop/web-app
+columns:
+  - name: VPA
+    value: web
+  - name: Container
+    value: app
+  - name: Samples
+    value: 15234
+  - name: Last update
+    value: "2025-12-31T23:59:30Z"
+panel:
+  refresh: 5
+  sections:
+    - blocks:
+        - items:
+            - label: VPA
+              link:
+                group: autoscaling.k8s.io
+                kind: VerticalPodAutoscaler
+                name: web
+                namespace: shop
+              type: text
+              value: web
+            - label: Container
+              type: text
+              value: app
+            - label: Samples
+              type: number
+              value: 15234
+            - label: First sample
+              type: age
+              value: "2025-12-20T00:00:00Z"
+            - label: Last sample
+              type: age
+              value: "2025-12-31T23:59:00Z"
+            - label: Last update
+              type: age
+              value: "2025-12-31T23:59:30Z"
+            - label: Version
+              type: text
+              value: v3
+          type: fields
+      icon: history
+      title: Checkpoint

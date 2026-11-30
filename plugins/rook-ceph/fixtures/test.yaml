@@ -1,0 +1,24 @@
+# Settings for `k8sman-server plugin test`.
+now: 2026-01-01T00:00:00Z
+context: demo
+readOnly: false
+# Answers for cluster-warn.yaml and block-pool.yaml (ceph_* from the mgr module).
+metrics:
+  'ceph_health_status{namespace="rook-ceph"}':
+    - {labels: {}, value: 1}
+  'sum(ceph_cluster_total_bytes{namespace="rook-ceph"})':
+    - {labels: {}, value: 6442450944000}
+  'sum(ceph_cluster_total_used_bytes{namespace="rook-ceph"})':
+    - {labels: {}, value: 5033164800000}
+  'sum(ceph_osd_up{namespace="rook-ceph"})':
+    - {labels: {}, value: 5}
+  'sum(ceph_osd_in{namespace="rook-ceph"})':
+    - {labels: {}, value: 6}
+  'count(ceph_osd_up{namespace="rook-ceph"})':
+    - {labels: {}, value: 6}
+  '100 * (ceph_pool_percent_used{namespace="rook-ceph"} * on(pool_id) group_left(name) ceph_pool_metadata{namespace="rook-ceph"})':
+    - {labels: {name: replicapool, pool_id: "2"}, value: 71.4}
+    - {labels: {name: myfs-data0, pool_id: "5"}, value: 12.25}
+    - {labels: {name: .mgr, pool_id: "1"}, value: 0.01}
+  '100 * (ceph_pool_percent_used{namespace="rook-ceph"} * on(pool_id) group_left(name) ceph_pool_metadata{namespace="rook-ceph", name="replicapool"})':
+    - {labels: {name: replicapool, pool_id: "2"}, value: 71.4}

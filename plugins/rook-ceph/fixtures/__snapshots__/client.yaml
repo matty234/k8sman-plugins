@@ -1,0 +1,28 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: ceph.rook.io/CephClient rook-ceph/backup
+columns:
+  - name: Phase
+    value: Ready
+  - name: Caps
+    value: 'mon: profile rbd; osd: profile rbd pool=replicapool'
+panel:
+  sections:
+    - badge:
+        severity: ok
+        text: Ready
+      blocks:
+        - items:
+            - label: Ceph user
+              mono: true
+              type: text
+              value: client.backup
+            - copy: true
+              label: Key Secret
+              mono: true
+              type: text
+              value: rook-ceph-client-backup
+          type: fields
+        - message: 'plugin.yaml:1239:21: sort: can''t order map values'
+          type: error
+      icon: key
+      title: Client
