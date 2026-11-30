@@ -1,0 +1,23 @@
+apiVersion: ceph.rook.io/v1
+kind: CephNFS
+metadata:
+  name: my-nfs
+  namespace: rook-ceph
+spec:
+  server:
+    active: 2
+status:
+  phase: Ready
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: rook-ceph-nfs-my-nfs-a-6b8c7d9f5-ccccc
+  namespace: rook-ceph
+  labels: {app: rook-ceph-nfs, ceph_nfs: my-nfs}
+spec:
+  nodeName: node-1
+  containers: [{name: nfs-ganesha}]
+status:
+  phase: Running
+  containerStatuses: [{name: nfs-ganesha, ready: true, restartCount: 0}]

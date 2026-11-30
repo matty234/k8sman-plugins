@@ -1,0 +1,67 @@
+apiVersion: ceph.rook.io/v1
+kind: CephObjectStore
+metadata:
+  name: my-store
+  namespace: rook-ceph
+  creationTimestamp: "2025-06-01T11:00:00Z"
+spec:
+  metadataPool:
+    failureDomain: host
+    replicated:
+      size: 3
+  dataPool:
+    failureDomain: host
+    erasureCoded:
+      dataChunks: 2
+      codingChunks: 1
+  preservePoolsOnDelete: false
+  gateway:
+    port: 80
+    securePort: 443
+    instances: 2
+status:
+  phase: Ready
+  endpoints:
+    insecure:
+      - http://rook-ceph-rgw-my-store.rook-ceph.svc:80
+    secure:
+      - https://rook-ceph-rgw-my-store.rook-ceph.svc:443
+  info:
+    endpoint: http://rook-ceph-rgw-my-store.rook-ceph.svc:80
+  conditions:
+    - type: Ready
+      status: "True"
+      reason: ReconcileSucceeded
+      message: Object store is ready
+      lastHeartbeatTime: "2025-12-31T23:59:00Z"
+      lastTransitionTime: "2025-06-01T11:05:00Z"
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: rook-ceph-rgw-my-store-a-7d9f6b5c4-bbbbb
+  namespace: rook-ceph
+  labels: {app: rook-ceph-rgw, rook_object_store: my-store}
+spec:
+  nodeName: node-2
+  containers: [{name: rgw}]
+status:
+  phase: Running
+  containerStatuses: [{name: rgw, ready: true, restartCount: 1}]
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: rook-ceph-bucket
+provisioner: rook-ceph.ceph.rook.io/bucket
+parameters:
+  objectStoreName: my-store
+  objectStoreNamespace: rook-ceph
+---
+apiVersion: ceph.rook.io/v1
+kind: CephObjectStoreUser
+metadata:
+  name: alice
+  namespace: rook-ceph
+spec:
+  store: my-store

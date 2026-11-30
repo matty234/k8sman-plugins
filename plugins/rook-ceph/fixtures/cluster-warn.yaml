@@ -1,0 +1,90 @@
+apiVersion: ceph.rook.io/v1
+kind: CephCluster
+metadata:
+  name: rook-ceph
+  namespace: rook-ceph
+  creationTimestamp: "2025-06-01T09:00:00Z"
+spec:
+  cephVersion:
+    image: quay.io/ceph/ceph:v19.2.1
+  dataDirHostPath: /var/lib/rook
+  mon:
+    count: 3
+  mgr:
+    count: 2
+  dashboard:
+    enabled: true
+    ssl: false
+    port: 7000
+  storage:
+    storageClassDeviceSets:
+      - name: set1
+        count: 6
+        portable: true
+        volumeClaimTemplates:
+          - spec:
+              resources:
+                requests:
+                  storage: 1Ti
+              storageClassName: fast-local
+status:
+  ceph:
+    capacity:
+      bytesAvailable: 1409286144000
+      bytesTotal: 6442450944000
+      bytesUsed: 5033164800000
+      lastUpdated: "2025-12-31T23:59:30Z"
+    details:
+      OSD_DOWN:
+        message: 1 osds down
+        severity: HEALTH_WARN
+      POOL_NEARFULL:
+        message: 1 pool(s) nearfull
+        severity: HEALTH_WARN
+      PG_DEGRADED:
+        message: "Degraded data redundancy: 120/360 objects degraded (33.333%), 24 pgs degraded"
+        severity: HEALTH_WARN
+    fsid: 00000000-0000-0000-0000-000000000000
+    health: HEALTH_WARN
+    lastChanged: "2025-12-31T20:00:00Z"
+    lastChecked: "2025-12-31T23:59:30Z"
+    previousHealth: HEALTH_OK
+    versions:
+      mgr: {"ceph version 19.2.1 (58a7fab8be0a062d730ad7da874972fd3fba59fb) squid (stable)": 2}
+      mon: {"ceph version 19.2.1 (58a7fab8be0a062d730ad7da874972fd3fba59fb) squid (stable)": 3}
+      osd:
+        "ceph version 19.2.1 (58a7fab8be0a062d730ad7da874972fd3fba59fb) squid (stable)": 3
+        "ceph version 19.2.0 (a0fa8c3a1ea7dce8d1a8a1a9e8c3f1c2d4a1b7e1) squid (stable)": 2
+      overall:
+        "ceph version 19.2.1 (58a7fab8be0a062d730ad7da874972fd3fba59fb) squid (stable)": 8
+        "ceph version 19.2.0 (a0fa8c3a1ea7dce8d1a8a1a9e8c3f1c2d4a1b7e1) squid (stable)": 2
+  conditions:
+    - type: Progressing
+      status: "True"
+      reason: ClusterProgressing
+      message: Configuring Ceph OSDs
+      lastHeartbeatTime: "2025-12-31T23:59:00Z"
+      lastTransitionTime: "2025-12-31T20:00:00Z"
+  message: Configuring Ceph OSDs
+  phase: Progressing
+  state: Updating
+  storage:
+    osd:
+      storeType:
+        bluestore: 5
+  version:
+    image: quay.io/ceph/ceph:v19.2.1
+    version: 19.2.1-0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: rook-ceph-osd-3-5d8f7c9b6-xyz12
+  namespace: rook-ceph
+  labels: {app: rook-ceph-osd, rook_cluster: rook-ceph}
+spec:
+  nodeName: node-3
+  containers: [{name: osd}]
+status:
+  phase: Running
+  containerStatuses: [{name: osd, ready: false, restartCount: 4}]

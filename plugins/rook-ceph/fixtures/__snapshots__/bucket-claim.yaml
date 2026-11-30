@@ -1,0 +1,84 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: objectbucket.io/ObjectBucketClaim shop/app-bucket
+columns:
+  - name: Phase
+    value: Bound
+  - name: Bucket
+    value: app-bkt-7c1d2e3f
+  - name: StorageClass
+    value: rook-ceph-bucket
+panel:
+  refresh: 5
+  sections:
+    - badge:
+        severity: ok
+        text: Bound
+      blocks:
+        - items:
+            - label: Phase
+              severity: ok
+              type: status
+              value: Bound
+            - copy: true
+              label: Bucket
+              mono: true
+              type: text
+              value: app-bkt-7c1d2e3f
+            - label: StorageClass
+              link:
+                group: storage.k8s.io
+                kind: StorageClass
+                name: rook-ceph-bucket
+                namespace: shop
+              type: text
+              value: rook-ceph-bucket
+            - label: Object store
+              link:
+                group: ceph.rook.io
+                kind: CephObjectStore
+                name: my-store
+                namespace: rook-ceph
+              type: text
+              value: my-store
+            - label: ObjectBucket
+              type: text
+              value: obc-shop-app-bucket
+            - label: Max objects
+              type: text
+              value: "1000"
+            - label: Max size
+              type: text
+              value: 2G
+          type: fields
+      icon: inventory
+      summary: app-bkt-7c1d2e3f
+      title: Bucket claim
+    - blocks:
+        - items:
+            - label: ConfigMap
+              link:
+                group: ""
+                kind: ConfigMap
+                name: app-bucket
+                namespace: shop
+              type: text
+              value: app-bucket
+            - label: ConfigMap keys
+              type: text
+              value: BUCKET_HOST, BUCKET_NAME, BUCKET_PORT
+            - label: Secret
+              link:
+                group: ""
+                kind: Secret
+                name: app-bucket
+                namespace: shop
+              type: text
+              value: app-bucket
+            - label: Secret keys
+              type: text
+              value: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+          type: fields
+      icon: link
+      summary: ConfigMap + Secret
+      title: Generated connection details
+status: 'Bucket claims: 1 · failed: 0 · pending too long: 0'

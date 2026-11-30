@@ -1,0 +1,212 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: ceph.rook.io/CephCluster rook-ceph/rook-ceph
+columns:
+  - name: Phase
+    value: Ready
+  - name: Health
+    value: HEALTH_OK
+  - name: Used
+    value: 42.4372653166453
+  - name: Used bytes
+    value: 2734000000000
+  - name: Capacity
+    value: 6442450944000
+  - name: Ceph
+    value: 19.2.1
+  - name: Mons
+    value: 3
+  - name: OSDs
+    value: 6
+panel:
+  refresh: 5
+  sections:
+    - badge:
+        severity: ok
+        text: HEALTH_OK
+      blocks:
+        - format: bytes
+          label: Raw capacity used
+          max: 6.442450944e+12
+          type: bar
+          value: 2.734e+12
+        - items:
+            - label: Health
+              severity: ok
+              type: status
+              value: HEALTH_OK
+            - label: Phase
+              severity: ok
+              type: status
+              value: Ready
+            - label: Message
+              type: text
+              value: Cluster created successfully
+            - label: Used
+              type: text
+              value: 42% (2546 of 6000 GiB)
+            - label: Last checked
+              type: age
+              value: "2025-12-31T23:59:30Z"
+            - label: Health changed
+              type: age
+              value: "2025-12-20T08:00:00Z"
+            - label: Ceph version
+              type: text
+              value: 19.2.1
+            - copy: true
+              label: Image
+              mono: true
+              type: text
+              value: quay.io/ceph/ceph:v19.2.1
+            - copy: true
+              label: FSID
+              mono: true
+              type: text
+              value: 00000000-0000-0000-0000-000000000000
+          type: fields
+      icon: monitor_heart
+      summary: 42% used
+      title: Ceph health
+    - blocks:
+        - items:
+            - label: ceph_health_status
+              severity: warning
+              type: status
+              value: HEALTH_WARN
+            - label: OSDs up
+              severity: warning
+              type: text
+              value: 5 of 6
+            - label: OSDs in
+              severity: ok
+              type: text
+              value: 6 of 6
+          type: fields
+        - format: bytes
+          label: Raw capacity used (Prometheus)
+          max: 6.442450944e+12
+          type: bar
+          value: 5.0331648e+12
+        - columns:
+            - name: Pool
+              type: text
+            - name: Used %
+              type: number
+          limit: 10
+          rows:
+            - - value: replicapool
+              - value: 71.4
+            - - value: myfs-data0
+              - value: 12.2
+            - - value: .mgr
+              - value: 0
+          total: 3
+          type: table
+      icon: insights
+      summary: 5/6 OSDs up
+      title: Prometheus
+    - blocks:
+        - items:
+            - label: Mons
+              severity: ok
+              type: text
+              value: 3 of 3 wanted
+            - label: Mgrs
+              severity: ok
+              type: text
+              value: 2 of 2 wanted
+            - label: OSDs
+              type: text
+              value: "6"
+            - label: OSD stores
+              type: text
+              value: bluestore=6
+            - label: Device classes
+              type: text
+              value: ssd
+          type: fields
+        - columns:
+            - name: Daemon
+              type: text
+            - mono: true
+              name: Ceph version
+              type: text
+            - name: Count
+              type: number
+          limit: 20
+          rows:
+            - - value: mon
+              - value: 19.2.1 (58a7fab8be0a062d730ad7da874972fd3fba59fb) squid (stable)
+              - value: 3
+            - - value: mgr
+              - value: 19.2.1 (58a7fab8be0a062d730ad7da874972fd3fba59fb) squid (stable)
+              - value: 2
+            - - value: osd
+              - value: 19.2.1 (58a7fab8be0a062d730ad7da874972fd3fba59fb) squid (stable)
+              - value: 6
+            - - value: mds
+              - value: 19.2.1 (58a7fab8be0a062d730ad7da874972fd3fba59fb) squid (stable)
+              - value: 2
+          total: 4
+          type: table
+      icon: dns
+      summary: 3 mon, 2 mgr, 6 osd
+      title: Daemons
+    - blocks:
+        - items:
+            - label: Use all nodes
+              type: bool
+              value: true
+            - label: Use all devices
+              type: bool
+              value: true
+          type: fields
+      icon: inventory
+      title: Storage
+    - blocks:
+        - items:
+            - label: Ceph image
+              mono: true
+              type: text
+              value: quay.io/ceph/ceph:v19.2.1
+            - label: Allow unsupported
+              type: bool
+              value: false
+            - label: Data dir
+              mono: true
+              type: text
+              value: /var/lib/rook
+            - label: Skip upgrade checks
+              type: bool
+              value: false
+            - label: Mons allowed on one node
+              type: bool
+              value: false
+            - label: Dashboard
+              type: text
+              value: enabled (https)
+            - label: Monitoring
+              type: text
+              value: enabled (Prometheus rules and mgr metrics)
+            - label: Encryption in flight
+              type: bool
+              value: false
+            - label: Crash collector
+              type: text
+              value: enabled
+          type: fields
+      icon: settings
+      title: Configuration
+    - blocks:
+        - conditions:
+            - lastHeartbeatTime: "2025-12-31T23:59:30Z"
+              lastTransitionTime: "2025-06-01T09:20:00Z"
+              message: Cluster created successfully
+              reason: ClusterCreated
+              status: "True"
+              type: Ready
+          type: conditions
+      collapsed: true
+      icon: fact_check
+      title: Conditions
+status: 'Ceph clusters: 1 · HEALTH_ERR: 0 · HEALTH_WARN: 0 · over 85% full: 0 · not ready: 0'

@@ -1,0 +1,143 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: ceph.rook.io/CephObjectStore rook-ceph/my-store
+columns:
+  - name: Phase
+    value: Ready
+  - name: Endpoint
+    value: https://rook-ceph-rgw-my-store.rook-ceph.svc:443
+  - name: Gateways
+    value: 2
+  - name: Data pool
+    value: EC 2+1
+  - name: Zone
+    value: null
+panel:
+  refresh: 5
+  sections:
+    - badge:
+        severity: ok
+        text: Ready
+      blocks:
+        - severity: warning
+          text: 1 of 2 gateway Pods are running.
+          type: message
+        - items:
+            - label: Phase
+              severity: ok
+              type: status
+              value: Ready
+            - label: Gateway instances
+              severity: warning
+              type: text
+              value: 1 running of 2
+            - label: Port
+              type: text
+              value: 80
+            - label: Secure port
+              type: text
+              value: 443
+            - label: Keep pools on delete
+              type: bool
+              value: false
+          type: fields
+        - columns:
+            - mono: true
+              name: Endpoint
+              type: url
+          limit: 20
+          rows:
+            - - value: https://rook-ceph-rgw-my-store.rook-ceph.svc:443
+            - - value: http://rook-ceph-rgw-my-store.rook-ceph.svc:80
+          total: 2
+          type: table
+      icon: cloud
+      summary: 1 of 2 gateways running
+      title: Object store
+    - blocks:
+        - columns:
+            - name: Role
+              type: text
+            - name: Replication
+              type: text
+            - name: Failure domain
+              type: text
+            - name: Device class
+              type: text
+          limit: 20
+          rows:
+            - - value: metadata
+              - value: 3x replicated
+              - value: host
+              - value: null
+            - - value: data
+              - value: EC 2+1
+              - value: host
+              - value: null
+          total: 2
+          type: table
+      icon: storage
+      title: Pools
+    - blocks:
+        - columns:
+            - name: Pod
+              type: text
+            - name: Ready
+              type: text
+            - name: Phase
+              type: status
+            - name: Restarts
+              type: number
+            - name: Node
+              type: text
+          empty: No Pods found with the Rook labels.
+          limit: 20
+          rows:
+            - - link:
+                  group: ""
+                  kind: Pod
+                  name: rook-ceph-rgw-my-store-a-7d9f6b5c4-bbbbb
+                  namespace: rook-ceph
+                value: rook-ceph-rgw-my-store-a-7d9f6b5c4-bbbbb
+              - value: 1/1
+              - value: Running
+              - value: 1
+              - value: node-2
+          total: 1
+          type: table
+      icon: memory
+      summary: "1"
+      title: Gateway Pods
+    - blocks:
+        - empty: No bucket StorageClass uses this store.
+          items:
+            - group: storage.k8s.io
+              kind: StorageClass
+              name: rook-ceph-bucket
+              namespace: ""
+          type: links
+      icon: layers
+      summary: "1"
+      title: StorageClasses
+    - blocks:
+        - items:
+            - group: ceph.rook.io
+              kind: CephObjectStoreUser
+              name: alice
+              namespace: rook-ceph
+          type: links
+      icon: person
+      summary: "1"
+      title: Users
+    - blocks:
+        - conditions:
+            - lastHeartbeatTime: "2025-12-31T23:59:00Z"
+              lastTransitionTime: "2025-06-01T11:05:00Z"
+              message: Object store is ready
+              reason: ReconcileSucceeded
+              status: "True"
+              type: Ready
+          type: conditions
+      collapsed: true
+      icon: fact_check
+      title: Conditions
+status: 'Object stores: 1 · failing: 0'

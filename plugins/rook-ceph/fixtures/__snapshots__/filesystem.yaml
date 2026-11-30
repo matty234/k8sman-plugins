@@ -1,0 +1,145 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: ceph.rook.io/CephFilesystem rook-ceph/myfs
+columns:
+  - name: Phase
+    value: Ready
+  - name: Active MDS
+    value: 1
+  - name: Standby
+    value: true
+  - name: Data pools
+    value: 2
+  - name: Metadata pool
+    value: 3x replicated
+  - name: Mirroring
+    value: false
+panel:
+  refresh: 5
+  sections:
+    - badge:
+        severity: ok
+        text: Ready
+      blocks:
+        - severity: warning
+          text: 1 of 2 MDS Pods are running (1 active, each with a standby-replay).
+          type: message
+        - items:
+            - label: Phase
+              severity: ok
+              type: status
+              value: Ready
+            - label: Active MDS
+              type: number
+              value: 1
+            - label: Standby-replay
+              type: bool
+              value: true
+            - label: MDS Pods running
+              severity: warning
+              type: text
+              value: 1 of 2
+            - label: Preserve on delete
+              type: bool
+              value: true
+          type: fields
+      icon: folder
+      summary: 1 of 2 MDS running
+      title: Filesystem
+    - blocks:
+        - columns:
+            - name: Role
+              type: text
+            - name: Name
+              type: text
+            - name: Replication
+              type: text
+            - name: Failure domain
+              type: text
+            - name: Device class
+              type: text
+          limit: 20
+          rows:
+            - - value: metadata
+              - value: ""
+              - value: 3x replicated
+              - value: null
+              - value: null
+            - - value: data
+              - value: data0
+              - value: 3x replicated
+              - value: host
+              - value: null
+            - - value: data
+              - value: archive
+              - value: EC 4+2
+              - value: host
+              - value: null
+          total: 3
+          type: table
+      icon: storage
+      summary: 2 data
+      title: Pools
+    - blocks:
+        - columns:
+            - name: Pod
+              type: text
+            - name: Ready
+              type: text
+            - name: Phase
+              type: status
+            - name: Restarts
+              type: number
+            - name: Node
+              type: text
+          empty: No Pods found with the Rook labels.
+          limit: 20
+          rows:
+            - - link:
+                  group: ""
+                  kind: Pod
+                  name: rook-ceph-mds-myfs-a-5c7b9d6f8-aaaaa
+                  namespace: rook-ceph
+                value: rook-ceph-mds-myfs-a-5c7b9d6f8-aaaaa
+              - value: 1/1
+              - value: Running
+              - value: 0
+              - value: node-1
+          total: 1
+          type: table
+      icon: memory
+      summary: "1"
+      title: MDS Pods
+    - blocks:
+        - empty: No StorageClass uses this filesystem.
+          items:
+            - group: storage.k8s.io
+              kind: StorageClass
+              name: rook-cephfs
+              namespace: ""
+          type: links
+      icon: layers
+      summary: "1"
+      title: StorageClasses
+    - blocks:
+        - items:
+            - group: ceph.rook.io
+              kind: CephFilesystemSubVolumeGroup
+              name: myfs-csi
+              namespace: rook-ceph
+          type: links
+      icon: folder
+      summary: "1"
+      title: Subvolume groups
+    - blocks:
+        - conditions:
+            - lastHeartbeatTime: "2025-12-31T23:59:00Z"
+              lastTransitionTime: "2025-06-01T10:02:00Z"
+              message: Successfully configured CephFilesystem
+              reason: ReconcileSucceeded
+              status: "True"
+              type: Ready
+          type: conditions
+      collapsed: true
+      icon: fact_check
+      title: Conditions
+status: 'Filesystems: 1 · failing: 0'

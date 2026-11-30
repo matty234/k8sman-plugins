@@ -1,0 +1,282 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: ceph.rook.io/CephCluster rook-ceph/rook-ceph
+columns:
+  - name: Phase
+    value: Progressing
+  - name: Health
+    value: HEALTH_WARN
+  - name: Used
+    value: 78.125
+  - name: Used bytes
+    value: 5033164800000
+  - name: Capacity
+    value: 6442450944000
+  - name: Ceph
+    value: 19.2.1
+  - name: Mons
+    value: 3
+  - name: OSDs
+    value: 5
+panel:
+  refresh: 5
+  sections:
+    - badge:
+        severity: warning
+        text: HEALTH_WARN
+      blocks:
+        - severity: warning
+          text: 'Daemons run different Ceph versions: an upgrade is in progress, or stalled.'
+          title: Mixed Ceph versions
+          type: message
+        - columns:
+            - mono: true
+              name: Check
+              type: text
+            - name: Severity
+              type: status
+            - detail: true
+              name: Message
+              type: text
+          limit: 30
+          rows:
+            - - value: OSD_DOWN
+              - severity: warning
+                value: HEALTH_WARN
+              - value: 1 osds down
+            - - value: PG_DEGRADED
+              - severity: warning
+                value: HEALTH_WARN
+              - value: 'Degraded data redundancy: 120/360 objects degraded (33.333%), 24 pgs degraded'
+            - - value: POOL_NEARFULL
+              - severity: warning
+                value: HEALTH_WARN
+              - value: 1 pool(s) nearfull
+          total: 3
+          type: table
+        - format: bytes
+          label: Raw capacity used
+          max: 6.442450944e+12
+          type: bar
+          value: 5.0331648e+12
+        - items:
+            - label: Health
+              severity: warning
+              type: status
+              value: HEALTH_WARN
+            - label: Phase
+              severity: info
+              type: status
+              value: Progressing
+            - label: Message
+              type: text
+              value: Configuring Ceph OSDs
+            - label: Used
+              type: text
+              value: 78% (4687 of 6000 GiB)
+            - label: Last checked
+              type: age
+              value: "2025-12-31T23:59:30Z"
+            - label: Health changed
+              type: age
+              value: "2025-12-31T20:00:00Z"
+            - label: Previous health
+              type: text
+              value: HEALTH_OK
+            - label: Ceph version
+              type: text
+              value: 19.2.1
+            - copy: true
+              label: Image
+              mono: true
+              type: text
+              value: quay.io/ceph/ceph:v19.2.1
+            - copy: true
+              label: FSID
+              mono: true
+              type: text
+              value: 00000000-0000-0000-0000-000000000000
+          type: fields
+      icon: monitor_heart
+      summary: 78% used
+      title: Ceph health
+    - blocks:
+        - items:
+            - label: ceph_health_status
+              severity: warning
+              type: status
+              value: HEALTH_WARN
+            - label: OSDs up
+              severity: warning
+              type: text
+              value: 5 of 6
+            - label: OSDs in
+              severity: ok
+              type: text
+              value: 6 of 6
+          type: fields
+        - format: bytes
+          label: Raw capacity used (Prometheus)
+          max: 6.442450944e+12
+          type: bar
+          value: 5.0331648e+12
+        - columns:
+            - name: Pool
+              type: text
+            - name: Used %
+              type: number
+          limit: 10
+          rows:
+            - - value: replicapool
+              - value: 71.4
+            - - value: myfs-data0
+              - value: 12.2
+            - - value: .mgr
+              - value: 0
+          total: 3
+          type: table
+      icon: insights
+      summary: 5/6 OSDs up
+      title: Prometheus
+    - blocks:
+        - items:
+            - label: Mons
+              severity: ok
+              type: text
+              value: 3 of 3 wanted
+            - label: Mgrs
+              severity: ok
+              type: text
+              value: 2 of 2 wanted
+            - label: OSDs
+              type: text
+              value: "5"
+            - label: OSD stores
+              type: text
+              value: bluestore=5
+          type: fields
+        - columns:
+            - name: Daemon
+              type: text
+            - mono: true
+              name: Ceph version
+              type: text
+            - name: Count
+              type: number
+          limit: 20
+          rows:
+            - - value: mon
+              - value: 19.2.1 (58a7fab8be0a062d730ad7da874972fd3fba59fb) squid (stable)
+              - value: 3
+            - - value: mgr
+              - value: 19.2.1 (58a7fab8be0a062d730ad7da874972fd3fba59fb) squid (stable)
+              - value: 2
+            - - value: osd
+              - value: 19.2.0 (a0fa8c3a1ea7dce8d1a8a1a9e8c3f1c2d4a1b7e1) squid (stable)
+              - value: 2
+            - - value: osd
+              - value: 19.2.1 (58a7fab8be0a062d730ad7da874972fd3fba59fb) squid (stable)
+              - value: 3
+          total: 4
+          type: table
+      icon: dns
+      summary: 3 mon, 2 mgr, 5 osd
+      title: Daemons
+    - blocks:
+        - columns:
+            - name: Pod
+              type: text
+            - name: App
+              type: text
+            - name: Phase
+              type: status
+            - name: Node
+              type: text
+          limit: 20
+          rows:
+            - - link:
+                  group: ""
+                  kind: Pod
+                  name: rook-ceph-osd-3-5d8f7c9b6-xyz12
+                  namespace: rook-ceph
+                value: rook-ceph-osd-3-5d8f7c9b6-xyz12
+              - value: rook-ceph-osd
+              - value: Running
+              - value: node-3
+          total: 1
+          type: table
+      icon: warning
+      summary: "1"
+      title: Daemon pods not ready
+    - blocks:
+        - items:
+            - label: Devices on PVCs
+              type: text
+              value: 1 device sets
+          type: fields
+        - columns:
+            - name: Device set
+              type: text
+            - name: Count
+              type: number
+            - name: Portable
+              type: bool
+            - name: Size
+              type: text
+            - name: StorageClass
+              type: text
+          limit: 20
+          rows:
+            - - value: set1
+              - value: 6
+              - value: true
+              - value: 1Ti
+              - value: fast-local
+          total: 1
+          type: table
+      icon: inventory
+      title: Storage
+    - blocks:
+        - items:
+            - label: Ceph image
+              mono: true
+              type: text
+              value: quay.io/ceph/ceph:v19.2.1
+            - label: Data dir
+              mono: true
+              type: text
+              value: /var/lib/rook
+            - label: Dashboard
+              type: text
+              value: enabled (http), port 7000
+          type: fields
+      icon: settings
+      title: Configuration
+    - blocks:
+        - conditions:
+            - lastHeartbeatTime: "2025-12-31T23:59:00Z"
+              lastTransitionTime: "2025-12-31T20:00:00Z"
+              message: Configuring Ceph OSDs
+              reason: ClusterProgressing
+              status: "True"
+              type: Progressing
+          type: conditions
+      collapsed: true
+      icon: fact_check
+      title: Conditions
+alerts:
+  - id: health-warn
+    message: 'HEALTH_WARN - OSD_DOWN: 1 osds down (+2 more)'
+    section: storage
+    severity: warning
+    since: "2025-12-31T20:00:00Z"
+  - id: nearly-full
+    message: Raw capacity 78% used; Ceph warns at 85% (nearfull)
+    section: storage
+    severity: warning
+    since: "2025-12-31T23:59:30Z"
+  - id: not-ready
+    message: 'Phase Progressing for 4h: Configuring Ceph OSDs'
+    section: storage
+    severity: warning
+    since: "2025-12-31T20:00:00Z"
+status: 'Ceph clusters: 1 · HEALTH_ERR: 0 · HEALTH_WARN: 1 · over 85% full: 0 · not ready: 1 (warning)'

@@ -1,0 +1,67 @@
+apiVersion: ceph.rook.io/v1
+kind: CephFilesystem
+metadata:
+  name: myfs
+  namespace: rook-ceph
+  creationTimestamp: "2025-06-01T10:00:00Z"
+spec:
+  metadataPool:
+    replicated:
+      size: 3
+      requireSafeReplicaSize: true
+  dataPools:
+    - name: data0
+      failureDomain: host
+      replicated:
+        size: 3
+    - name: archive
+      failureDomain: host
+      erasureCoded:
+        dataChunks: 4
+        codingChunks: 2
+  preserveFilesystemOnDelete: true
+  metadataServer:
+    activeCount: 1
+    activeStandby: true
+status:
+  phase: Ready
+  observedGeneration: 1
+  conditions:
+    - type: Ready
+      status: "True"
+      reason: ReconcileSucceeded
+      message: Successfully configured CephFilesystem
+      lastHeartbeatTime: "2025-12-31T23:59:00Z"
+      lastTransitionTime: "2025-06-01T10:02:00Z"
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: rook-ceph-mds-myfs-a-5c7b9d6f8-aaaaa
+  namespace: rook-ceph
+  labels: {app: rook-ceph-mds, rook_file_system: myfs}
+spec:
+  nodeName: node-1
+  containers: [{name: mds}]
+status:
+  phase: Running
+  containerStatuses: [{name: mds, ready: true, restartCount: 0}]
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: rook-cephfs
+provisioner: rook-ceph.cephfs.csi.ceph.com
+parameters:
+  clusterID: rook-ceph
+  fsName: myfs
+  pool: myfs-data0
+---
+apiVersion: ceph.rook.io/v1
+kind: CephFilesystemSubVolumeGroup
+metadata:
+  name: myfs-csi
+  namespace: rook-ceph
+spec:
+  filesystemName: myfs
+  name: csi
