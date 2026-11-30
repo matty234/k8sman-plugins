@@ -1,0 +1,310 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/matty234/k8sman/main/schema/plugin.v1.json
+#
+# HorizontalPodAutoscalers (autoscaling/v2): health columns, alerts, a status
+# line, patch actions and create templates. The app's own HPA panel and the
+# Reference, Min, Max and Replicas columns stay as they are.
+# Without a cluster: k8sman-server plugin test plugins/hpa
+apiVersion: k8sman.dev/v1
+id: hpa
+name: Horizontal Pod Autoscalers
+version: 1.0.0
+description: Status, desired replicas and targets for HorizontalPodAutoscalers, alerts for HPAs at max, without metrics or unable to scale, and actions to change limits.
+authors: [k8sman community]
+homepage: https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/
+minAppVersion: "0.2.17"
+
+permissions:
+  read:
+    - autoscaling/HorizontalPodAutoscaler
+  patch:
+    - autoscaling/HorizontalPodAutoscaler
+
+kinds:
+  autoscaling/HorizontalPodAutoscaler:
+    version: v2
+    variables:
+      able: condition(object, "AbleToScale")
+      active: condition(object, "ScalingActive")
+      limited: condition(object, "ScalingLimited")
+      unable: 'variables.able.?status.orValue("") == "False"'
+      disabled: >-
+        variables.active.?status.orValue("") == "False" &&
+        variables.active.?reason.orValue("") == "ScalingDisabled"
+      metricsFailing: >-
+        variables.active.?status.orValue("") == "False" &&
+        variables.active.?reason.orValue("") != "ScalingDisabled"
+      atMax: >-
+        (variables.limited.?status.orValue("") == "True" &&
+         variables.limited.?reason.orValue("") == "TooManyReplicas") ||
+        (object.spec.?minReplicas.orValue(1) < object.spec.maxReplicas &&
+         object.?status.?currentReplicas.orValue(0) >= object.spec.maxReplicas &&
+         object.?status.?desiredReplicas.orValue(0) >= object.spec.maxReplicas)
+      atMin: >-
+        variables.limited.?status.orValue("") == "True" &&
+        variables.limited.?reason.orValue("") == "TooFewReplicas"
+      # The spec's metric field for each metric type.
+      keys: >-
+        {"Resource": "resource", "ContainerResource": "containerResource",
+         "Pods": "pods", "Object": "object", "External": "external"}
+      # The target and current field for each target type.
+      fields: >-
+        {"Utilization": "averageUtilization", "AverageValue": "averageValue",
+         "Value": "value"}
+      # One entry per spec metric: key (type/name), name, target field and its text.
+      specs: >-
+        object.spec.?metrics.orValue([]).map(m, {
+          "k": m.type + "/" + m[variables.keys[m.type]].?name.orValue(m[variables.keys[m.type]].?metric.?name.orValue("")),
+          "name": m[variables.keys[m.type]].?name.orValue(m[variables.keys[m.type]].?metric.?name.orValue(m.type)),
+          "field": variables.fields[m[variables.keys[m.type]].target.type],
+          "sfx": m[variables.keys[m.type]].target.type == "Utilization" ? "%" : "",
+          "target": string(m[variables.keys[m.type]].target[variables.fields[m[variables.keys[m.type]].target.type]])
+        })
+      # One entry per current metric in the status, with the same key.
+      currents: >-
+        object.?status.?currentMetrics.orValue([]).map(c, {
+          "k": c.type + "/" + c[variables.keys[c.type]].?name.orValue(c[variables.keys[c.type]].?metric.?name.orValue("")),
+          "cur": c[variables.keys[c.type]].?current.orValue({})
+        })
+      cpu: >-
+        object.spec.?metrics.orValue([]).filter(m, m.type == "Resource" &&
+          m.?resource.?name.orValue("") == "cpu" &&
+          m.?resource.?target.?type.orValue("") == "Utilization")
+
+    columns:
+      - name: Status
+        type: status
+        description: Unable, Disabled, No metrics, At max, At min, Active, or Pending before the first sync.
+        value: >-
+          variables.unable ? "Unable" :
+          variables.disabled ? "Disabled" :
+          variables.metricsFailing ? "No metrics" :
+          variables.atMax ? "At max" :
+          variables.atMin ? "At min" :
+          variables.active.hasValue() ? "Active" : "Pending"
+      - name: Desired
+        type: number
+        description: Replica count the HPA wants (status.desiredReplicas).
+        value: object.?status.?desiredReplicas
+      - name: Targets
+        description: Current/target for each metric. <unknown> when the HPA has no value for it.
+        value: >-
+          variables.specs.map(s, s.name + " " +
+            (variables.currents.filter(c, c.k == s.k)
+               .map(c, c.cur[?s.field].hasValue() ? string(c.cur[s.field]) + s.sfx : "<unknown>")
+             + ["<unknown>"])[0] + "/" + s.target + s.sfx).join(", ")
+
+    actions:
+      - id: set-range
+        label: Set replica range…
+        icon: tune
+        dangerous: false
+        message: Changes minReplicas and maxReplicas. The HPA scales the target within the new range.
+        inputs:
+          - name: min
+            label: Min replicas
+            type: int
+            default: object.spec.?minReplicas.orValue(1)
+            validate: input.min >= 1 && input.min <= input.max
+            validateMessage: Min must be at least 1 and no more than max.
+          - name: max
+            label: Max replicas
+            type: int
+            default: object.spec.maxReplicas
+            validate: input.max >= 1 && input.min <= input.max
+            validateMessage: Max must be at least 1 and no less than min.
+        patch:
+          type: merge
+          body: '{"spec": {"minReplicas": input.min, "maxReplicas": input.max}}'
+      - id: set-cpu-target
+        label: Set CPU target…
+        icon: memory
+        dangerous: false
+        when: size(variables.cpu) > 0
+        message: Changes the target average CPU utilization of the HPA's CPU metric. The other metrics stay as they are.
+        inputs:
+          - name: cpu
+            label: CPU utilization target (%)
+            type: int
+            default: variables.cpu[0].resource.target.?averageUtilization.orValue(80)
+            validate: input.cpu >= 1 && input.cpu <= 100
+            validateMessage: Enter a percentage from 1 to 100.
+        patch:
+          type: merge
+          body: >-
+            {"spec": {"metrics": object.spec.metrics.map(m,
+              (m.type == "Resource" && m.?resource.?name.orValue("") == "cpu" &&
+               m.?resource.?target.?type.orValue("") == "Utilization")
+                ? dyn({"type": "Resource", "resource": {"name": "cpu",
+                       "target": {"type": "Utilization", "averageUtilization": input.cpu}}})
+                : dyn(m))}}
+      - id: pause-scale-down
+        label: Pause scale-down
+        icon: stop
+        dangerous: false
+        when: 'object.spec.?behavior.?scaleDown.?selectPolicy.orValue("") != "Disabled"'
+        message: Sets behavior.scaleDown.selectPolicy to Disabled. The HPA can still scale up but stops removing replicas until you resume.
+        patch:
+          type: merge
+          body: '{"spec": {"behavior": {"scaleDown": {"selectPolicy": "Disabled"}}}}'
+      - id: resume-scale-down
+        label: Resume scale-down
+        icon: play_arrow
+        dangerous: false
+        when: 'object.spec.?behavior.?scaleDown.?selectPolicy.orValue("") == "Disabled"'
+        message: Removes behavior.scaleDown.selectPolicy, so scale-down uses the default policy again.
+        patch:
+          type: merge
+          body: '{"spec": {"behavior": {"scaleDown": {"selectPolicy": null}}}}'
+
+    alerts:
+      - id: at-max
+        label: HPAs at max replicas
+        severity: warning
+        section: workloads
+        when: variables.atMax
+        message: >-
+          "At the maximum of " + string(object.spec.maxReplicas) + " replicas (desired " +
+          string(object.?status.?desiredReplicas.orValue(0)) + "): " +
+          string(variables.limited.?message.orValue(""))
+        since: variables.limited.?lastTransitionTime.orValue(object.metadata.creationTimestamp)
+      - id: metrics-unavailable
+        label: HPAs without metrics
+        severity: error
+        section: workloads
+        when: variables.metricsFailing
+        message: >-
+          string(variables.active.?reason.orValue("")) + ": " +
+          string(variables.active.?message.orValue(""))
+        since: variables.active.?lastTransitionTime.orValue(object.metadata.creationTimestamp)
+      - id: unable-to-scale
+        label: HPAs unable to scale
+        severity: error
+        section: workloads
+        when: variables.unable
+        message: >-
+          string(variables.able.?reason.orValue("")) + ": " +
+          string(variables.able.?message.orValue(""))
+        since: variables.able.?lastTransitionTime.orValue(object.metadata.creationTimestamp)
+
+    status:
+      label: HPAs
+      counts:
+        - label: at max
+          severity: warning
+          when: variables.atMax
+        - label: no metrics
+          severity: error
+          when: variables.metricsFailing
+        - label: unable to scale
+          severity: error
+          when: variables.unable
+
+    templates:
+      - name: CPU utilization
+        description: Scale a Deployment to keep average CPU at a target
+        yaml: |
+          apiVersion: autoscaling/v2
+          kind: HorizontalPodAutoscaler
+          metadata:
+            name: ${name:app}
+            namespace: ${namespace}
+          spec:
+            scaleTargetRef:
+              apiVersion: apps/v1
+              kind: Deployment
+              name: ${target:app}
+            minReplicas: 2
+            maxReplicas: 10
+            metrics:
+              - type: Resource
+                resource:
+                  name: cpu
+                  target:
+                    type: Utilization
+                    averageUtilization: 70
+      - name: CPU and memory, slow scale-down
+        description: Two resource metrics, scale-down after 5 minutes of low load
+        yaml: |
+          apiVersion: autoscaling/v2
+          kind: HorizontalPodAutoscaler
+          metadata:
+            name: ${name:app}
+            namespace: ${namespace}
+          spec:
+            scaleTargetRef:
+              apiVersion: apps/v1
+              kind: Deployment
+              name: ${target:app}
+            minReplicas: 2
+            maxReplicas: 20
+            metrics:
+              - type: Resource
+                resource:
+                  name: cpu
+                  target:
+                    type: Utilization
+                    averageUtilization: 70
+              - type: Resource
+                resource:
+                  name: memory
+                  target:
+                    type: Utilization
+                    averageUtilization: 80
+            behavior:
+              scaleDown:
+                stabilizationWindowSeconds: 300
+                policies:
+                  - type: Percent
+                    value: 50
+                    periodSeconds: 60
+              scaleUp:
+                stabilizationWindowSeconds: 0
+      - name: Custom metric (Pods)
+        description: Scale on a per-pod metric from a custom metrics adapter
+        yaml: |
+          apiVersion: autoscaling/v2
+          kind: HorizontalPodAutoscaler
+          metadata:
+            name: ${name:app}
+            namespace: ${namespace}
+          spec:
+            scaleTargetRef:
+              apiVersion: apps/v1
+              kind: Deployment
+              name: ${target:app}
+            minReplicas: 2
+            maxReplicas: 10
+            metrics:
+              - type: Pods
+                pods:
+                  metric:
+                    name: ${metric:http_requests_per_second}
+                  target:
+                    type: AverageValue
+                    averageValue: "100"
+      - name: External metric (queue depth)
+        description: Scale a worker on a metric from outside the cluster
+        yaml: |
+          apiVersion: autoscaling/v2
+          kind: HorizontalPodAutoscaler
+          metadata:
+            name: ${name:worker}
+            namespace: ${namespace}
+          spec:
+            scaleTargetRef:
+              apiVersion: apps/v1
+              kind: Deployment
+              name: ${target:worker}
+            minReplicas: 1
+            maxReplicas: 30
+            metrics:
+              - type: External
+                external:
+                  metric:
+                    name: ${metric:queue_depth}
+                    selector:
+                      matchLabels:
+                        queue: ${queue:jobs}
+                  target:
+                    type: AverageValue
+                    averageValue: "30"
