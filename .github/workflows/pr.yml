@@ -33,9 +33,21 @@ jobs:
         run: go build -o "$RUNNER_TEMP/k8sman-server" ./cmd/k8sman-server
       - name: Validate and test every plugin
         working-directory: plugins-repo
+        env:
+          REF: ${{ matrix.ref }}
         run: |
           set -e
           for dir in plugins/*/; do
+            # On a release, skip plugins that need a newer app (minAppVersion):
+            # that release refuses them by design.
+            if [ "$REF" != main ]; then
+              min=$(sed -n 's/^minAppVersion:[[:space:]]*"\{0,1\}\([0-9.]*\)"\{0,1\}.*/\1/p' "$dir/plugin.yaml")
+              app=${REF#v}
+              if [ -n "$min" ] && [ "$min" != "$app" ] && [ "$(printf '%s\n%s\n' "$min" "$app" | sort -V | tail -1)" = "$min" ]; then
+                echo "skip $dir: needs k8sman >= $min"
+                continue
+              fi
+            fi
             "$RUNNER_TEMP/k8sman-server" plugin validate "$dir"
             "$RUNNER_TEMP/k8sman-server" plugin test "$dir"
           done
