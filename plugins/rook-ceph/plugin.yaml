@@ -92,7 +92,7 @@ kinds:
       osdCount: variables.versions.?osd.orValue({}).map(k, int(variables.versions.osd[k])).sum()
       versionRows: >-
         ["mon", "mgr", "osd", "mds", "rgw", "rbd-mirror", "cephfs-mirror"].map(d,
-          variables.versions[?d].orValue({}).map(v, {
+          variables.versions[?d].orValue({}).map(v, v).sort().map(v, {
             "daemon": d,
             "version": v.replace("ceph version ", ""),
             "count": variables.versions[d][v]
