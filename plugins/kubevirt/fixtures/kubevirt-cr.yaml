@@ -1,0 +1,32 @@
+apiVersion: kubevirt.io/v1
+kind: KubeVirt
+metadata:
+  name: kubevirt
+  namespace: kubevirt
+  creationTimestamp: "2025-10-01T09:00:00Z"
+spec:
+  certificateRotateStrategy: {}
+  configuration:
+    evictionStrategy: LiveMigrate
+    vmRolloutStrategy: LiveUpdate
+    developerConfiguration:
+      featureGates:
+        - LiveMigration
+        - Snapshot
+        - VMExport
+        - HotplugVolumes
+        - ExpandDisks
+    liveUpdateConfiguration:
+      maxHotplugRatio: 4
+      maxGuest: 64Gi
+      maxCpuSockets: 8
+  imagePullPolicy: IfNotPresent
+status:
+  observedKubeVirtVersion: v1.9.1
+  operatorVersion: v1.9.1
+  targetKubeVirtVersion: v1.9.1
+  phase: Deployed
+  conditions:
+    - {type: Available, status: "True", reason: AllComponentsReady, message: All components are ready., lastTransitionTime: "2025-12-01T09:05:00Z"}
+    - {type: Progressing, status: "False", reason: AllComponentsReady, message: All components are ready., lastTransitionTime: "2025-12-01T09:05:00Z"}
+    - {type: Degraded, status: "False", reason: AllComponentsReady, message: All components are ready., lastTransitionTime: "2025-12-01T09:05:00Z"}

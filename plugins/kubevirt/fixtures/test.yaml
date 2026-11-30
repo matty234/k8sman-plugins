@@ -5,6 +5,8 @@ readOnly: false
 metrics:
   'sum(rate(kubevirt_vmi_cpu_usage_seconds_total{namespace="bioinformatics", name="kv-ubuntu-test"}[5m]))':
     - {labels: {}, value: 0.35}
+  'sum(kubevirt_vmi_memory_used_bytes{namespace="bioinformatics", name="kv-ubuntu-test"})':
+    - {labels: {}, value: 1073741824}
   'sum(kubevirt_vmi_memory_resident_bytes{namespace="bioinformatics", name="kv-ubuntu-test"})':
     - {labels: {}, value: 1504645120}
   'sum(kubevirt_vmi_memory_domain_bytes{namespace="bioinformatics", name="kv-ubuntu-test"})':
@@ -13,3 +15,22 @@ metrics:
     - {labels: {}, value: 20480}
   'sum(rate(kubevirt_vmi_network_transmit_bytes_total{namespace="bioinformatics", name="kv-ubuntu-test"}[5m]))':
     - {labels: {}, value: 5120}
+  'sum(rate(kubevirt_vmi_storage_read_traffic_bytes_total{namespace="bioinformatics", name="kv-ubuntu-test"}[5m]))':
+    - {labels: {}, value: 3145728}
+  'sum(rate(kubevirt_vmi_storage_write_traffic_bytes_total{namespace="bioinformatics", name="kv-ubuntu-test"}[5m]))':
+    - {labels: {}, value: 20480}
+  'sum(rate(kubevirt_vmi_storage_iops_read_total{namespace="bioinformatics", name="kv-ubuntu-test"}[5m]))':
+    - {labels: {}, value: 120}
+  'sum(rate(kubevirt_vmi_storage_iops_write_total{namespace="bioinformatics", name="kv-ubuntu-test"}[5m]))':
+    - {labels: {}, value: 45}
+  'sum(rate(kubevirt_vmi_vcpu_wait_seconds_total{namespace="bioinformatics", name="kv-ubuntu-test"}[5m]))':
+    - {labels: {}, value: 0.0125}
+# Guest agent answers (VMI subresources), by subresource name.
+subresources:
+  filesystemlist:
+    items:
+      - {diskName: sda1, mountPoint: /, fileSystemType: ext4, usedBytes: 2147483648, totalBytes: 8589934592}
+      - {diskName: sdb, mountPoint: /data, fileSystemType: xfs, usedBytes: 9663676416, totalBytes: 10737418240}
+  userlist:
+    items:
+      - {userName: ubuntu, loginTime: 1767225600.5}

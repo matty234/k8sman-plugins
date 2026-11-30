@@ -141,6 +141,8 @@ panel:
             - mono: true
               name: Source
               type: text
+            - name: Hotplug
+              type: bool
             - name: Status
               type: status
           limit: 20
@@ -149,16 +151,19 @@ panel:
               - value: dataVolume
               - value: virtio
               - value: kv-ubuntu-test-root
+              - value: false
               - value: Succeeded 100.0%
             - - value: cloudinit
               - value: cloudInitNoCloud
               - value: virtio
               - value: secret tailscale-vm-cloudinit
+              - value: false
               - value: ""
             - - value: data
               - value: persistentVolumeClaim
               - value: virtio
               - value: genomes-scratch
+              - value: false
               - value: ""
           total: 3
           type: table
@@ -237,11 +242,11 @@ panel:
           max: 2
           type: bar
           value: 0.35
-        - format: quantity
-          label: Memory (resident set of the guest)
+        - format: bytes
+          label: Memory (used by the guest)
           max: 4.294967296e+09
           type: bar
-          value: 1.50464512e+09
+          value: 1.073741824e+09
         - items:
             - label: Network receive
               type: text
@@ -249,6 +254,21 @@ panel:
             - label: Network transmit
               type: text
               value: 5 KiB/s
+            - label: Disk read
+              type: text
+              value: 3 MiB/s
+            - label: Disk write
+              type: text
+              value: 20 KiB/s
+            - label: Read IOPS
+              type: text
+              value: 120 IOPS
+            - label: Write IOPS
+              type: text
+              value: 45 IOPS
+            - label: vCPU wait (s/s, all vCPUs ready but not on a host CPU)
+              type: text
+              value: 0.012 s/s
           type: fields
       icon: speed
       title: Usage
@@ -261,6 +281,55 @@ actions:
     id: stop
     label: Stop
     message: The guest is powered off (the VirtualMachineInstance is deleted) and the VM keeps its disks.
+    patchType: merge
+    type: patch
+  - body:
+      gracePeriod: 0
+    dangerous: true
+    icon: bolt
+    id: force-stop
+    label: Force stop
+    message: Powers the guest off at once, like pulling the plug, without waiting for it to shut down. Unsaved data in the guest is lost. Use it when Stop hangs.
+    request: PUT subresources.kubevirt.io/v1 virtualmachines/stop
+    type: subresource
+  - body:
+      spec:
+        template:
+          spec:
+            domain:
+              memory:
+                guest: 4Gi
+    dangerous: false
+    icon: memory
+    id: resize-memory
+    inputs:
+      - default: 4Gi
+        label: Guest memory (e.g. 8Gi)
+        name: memory
+        type: string
+        validateMessage: A quantity such as 8Gi, no more than the hotplug limit (spec.template.spec.domain.memory.maxGuest) when the VM sets one.
+    label: Resize memory…
+    message: A running VM changes size live when the cluster uses the LiveUpdate rollout strategy and the guest supports virtio-mem (Linux 5.8+, Windows with the virtio-mem driver); otherwise it takes the new size at its next restart. Shrinking a running VM only returns memory the guest can free.
+    patchType: merge
+    type: patch
+  - body:
+      spec:
+        template:
+          spec:
+            domain:
+              cpu:
+                sockets: 1
+    dangerous: false
+    icon: memory
+    id: resize-cpu
+    inputs:
+      - default: 1
+        label: Sockets
+        name: sockets
+        type: int
+        validateMessage: At least 1, and no more than the hotplug limit (spec.template.spec.domain.cpu.maxSockets) when the VM sets one.
+    label: Resize CPU…
+    message: A running VM gets the new socket count live when the cluster uses the LiveUpdate rollout strategy and the VM is within its maxSockets; otherwise it is marked RestartRequired and takes the new count at its next restart. Each socket adds the VM's cores and threads per socket.
     patchType: merge
     type: patch
   - body: {}
@@ -299,6 +368,64 @@ actions:
         validateMessage: Lower-case letters, digits and dashes.
     label: Snapshot…
     type: create
+  - body:
+      apiVersion: clone.kubevirt.io/v1beta1
+      kind: VirtualMachineClone
+      metadata:
+        generateName: kv-ubuntu-test-clone-
+      spec:
+        source:
+          apiGroup: kubevirt.io
+          kind: VirtualMachine
+          name: kv-ubuntu-test
+        target:
+          apiGroup: kubevirt.io
+          kind: VirtualMachine
+          name: kv-ubuntu-test-clone
+    dangerous: false
+    icon: content_copy
+    id: clone
+    inputs:
+      - default: kv-ubuntu-test-clone
+        label: New VM name
+        name: name
+        type: string
+        validateMessage: Lower-case letters, digits and dashes.
+    label: Clone…
+    message: Creates a VirtualMachineClone that copies this VM (through a snapshot) into a new VM, so the disks must be on snapshot-capable storage. KubeVirt regenerates the MAC addresses and the SMBIOS serial of the copy.
+    type: create
+  - dangerous: false
+    error: A DNS-1123 name (lower-case letters, digits, dashes and dots).
+    icon: storage
+    id: attach-disk
+    inputs:
+      - default: PersistentVolumeClaim
+        label: Source kind
+        name: source
+        options:
+          - PersistentVolumeClaim
+          - DataVolume
+        type: enum
+      - default: ""
+        label: PVC or DataVolume name
+        name: claim
+        type: string
+        validateMessage: A DNS-1123 name (lower-case letters, digits, dashes and dots).
+      - default: ""
+        label: 'Volume name in the VM (empty: the claim name)'
+        name: name
+        type: string
+        validateMessage: Empty, or lower-case letters, digits and dashes.
+      - default: scsi
+        label: Disk bus
+        name: bus
+        options:
+          - scsi
+          - virtio
+        type: enum
+    label: Attach disk…
+    message: Attaches an existing PersistentVolumeClaim or DataVolume to the running VM as a hotplugged disk. The guest sees a new SCSI (or virtio) disk; it is not mounted for you. The claim must be in this namespace and Filesystem or Block mode on storage that supports hotplug.
+    type: subresource
   - argv:
       - virtctl
       - vnc
@@ -312,5 +439,18 @@ actions:
     icon: public
     id: virtctl-vnc
     label: VNC (virtctl)
+    type: shell
+  - argv:
+      - virtctl
+      - ssh
+      - --context
+      - demo
+      - -n
+      - bioinformatics
+      - vm/kv-ubuntu-test
+    dangerous: false
+    icon: terminal
+    id: virtctl-ssh
+    label: SSH (virtctl)
     type: shell
 status: 'VMs: 1 · running: 1 · paused: 0 · error: 0 (info)'

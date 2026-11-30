@@ -66,6 +66,8 @@ panel:
             - mono: true
               name: Source
               type: text
+            - name: Hotplug
+              type: bool
             - name: Status
               type: status
           limit: 20
@@ -74,11 +76,13 @@ panel:
               - value: dataVolume
               - value: virtio
               - value: kv-smoketest-root
+              - value: false
               - value: ""
             - - value: cloudinit
               - value: cloudInitNoCloud
               - value: virtio
               - value: inline
+              - value: false
               - value: ""
           total: 2
           type: table
@@ -132,6 +136,46 @@ actions:
     patchType: merge
     type: patch
   - body:
+      spec:
+        template:
+          spec:
+            domain:
+              memory:
+                guest: 256Mi
+    dangerous: false
+    icon: memory
+    id: resize-memory
+    inputs:
+      - default: 256Mi
+        label: Guest memory (e.g. 8Gi)
+        name: memory
+        type: string
+        validateMessage: A quantity such as 8Gi, no more than the hotplug limit (spec.template.spec.domain.memory.maxGuest) when the VM sets one.
+    label: Resize memory…
+    message: A running VM changes size live when the cluster uses the LiveUpdate rollout strategy and the guest supports virtio-mem (Linux 5.8+, Windows with the virtio-mem driver); otherwise it takes the new size at its next restart. Shrinking a running VM only returns memory the guest can free.
+    patchType: merge
+    type: patch
+  - body:
+      spec:
+        template:
+          spec:
+            domain:
+              cpu:
+                sockets: 1
+    dangerous: false
+    icon: memory
+    id: resize-cpu
+    inputs:
+      - default: 1
+        label: Sockets
+        name: sockets
+        type: int
+        validateMessage: At least 1, and no more than the hotplug limit (spec.template.spec.domain.cpu.maxSockets) when the VM sets one.
+    label: Resize CPU…
+    message: A running VM gets the new socket count live when the cluster uses the LiveUpdate rollout strategy and the VM is within its maxSockets; otherwise it is marked RestartRequired and takes the new count at its next restart. Each socket adds the VM's cores and threads per socket.
+    patchType: merge
+    type: patch
+  - body:
       apiVersion: snapshot.kubevirt.io/v1beta1
       kind: VirtualMachineSnapshot
       metadata:
@@ -151,5 +195,31 @@ actions:
         type: string
         validateMessage: Lower-case letters, digits and dashes.
     label: Snapshot…
+    type: create
+  - body:
+      apiVersion: clone.kubevirt.io/v1beta1
+      kind: VirtualMachineClone
+      metadata:
+        generateName: kv-smoketest-clone-
+      spec:
+        source:
+          apiGroup: kubevirt.io
+          kind: VirtualMachine
+          name: kv-smoketest
+        target:
+          apiGroup: kubevirt.io
+          kind: VirtualMachine
+          name: kv-smoketest-clone
+    dangerous: false
+    icon: content_copy
+    id: clone
+    inputs:
+      - default: kv-smoketest-clone
+        label: New VM name
+        name: name
+        type: string
+        validateMessage: Lower-case letters, digits and dashes.
+    label: Clone…
+    message: Creates a VirtualMachineClone that copies this VM (through a snapshot) into a new VM, so the disks must be on snapshot-capable storage. KubeVirt regenerates the MAC addresses and the SMBIOS serial of the copy.
     type: create
 status: 'VMs: 1 · running: 0 · paused: 0 · error: 0'
