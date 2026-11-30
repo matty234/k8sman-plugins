@@ -4,20 +4,52 @@ columns:
   - name: Ready
     value: NodeClassNotReady
   - name: Nodes
-    value: null
+    value: "12"
   - name: Limits
-    value: ""
+    value: cpu=100, memory=400Gi
   - name: Consolidation
     value: null
+  - name: Weight
+    value: null
+  - name: CPU used
+    value: 95
 panel:
+  refresh: 5
   sections:
     - blocks:
         - severity: warning
           text: NodeClass not found on cluster
           title: NodeClassNotReady
           type: message
+        - format: quantity
+          label: CPU in use
+          max: 100
+          type: bar
+          value: 95
+        - format: quantity
+          label: Memory in use
+          max: 4.294967296e+11
+          type: bar
+          value: 2.147483648e+11
         - items:
+            - label: Nodes
+              type: number
+              value: "12"
+            - label: CPU in use
+              type: text
+              value: "95"
+            - label: Memory in use
+              type: text
+              value: 200Gi
+            - label: Limits
+              type: text
+              value: cpu=100, memory=400Gi
             - label: Node class
+              link:
+                group: karpenter.k8s.aws
+                kind: EC2NodeClass
+                name: missing
+                namespace: ""
               type: text
               value: missing
           type: fields
@@ -30,10 +62,38 @@ panel:
           type: conditions
       icon: layers
       title: NodePool
+    - blocks:
+        - columns:
+            - name: Name
+              type: text
+            - name: Node
+              type: text
+            - name: Type
+              type: text
+            - name: Capacity
+              type: text
+            - name: Zone
+              type: text
+            - name: Ready
+              type: status
+            - name: Created
+              type: age
+          empty: No node claims.
+          limit: 20
+          rows: []
+          total: 0
+          type: table
+      icon: memory
+      summary: "0"
+      title: Node claims
 alerts:
   - id: nodepool-not-ready
     message: NodeClass not found on cluster
     section: custom
     severity: warning
     since: "2025-12-01T00:00:30Z"
+  - id: nodepool-near-limit
+    message: Using CPU 95 of 100 (90% or more of the limit)
+    section: nodes
+    severity: warning
 status: 'NodePools: 1 · not ready: 1 (warning)'

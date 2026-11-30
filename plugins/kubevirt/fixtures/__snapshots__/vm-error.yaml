@@ -75,6 +75,8 @@ panel:
             - mono: true
               name: Source
               type: text
+            - name: Hotplug
+              type: bool
             - name: Status
               type: status
           limit: 20
@@ -83,11 +85,13 @@ panel:
               - value: dataVolume
               - value: virtio
               - value: kv-ubuntu-test-root
+              - value: false
               - value: ""
             - - value: cloudinit
               - value: cloudInitNoCloud
               - value: virtio
               - value: secret tailscale-vm-cloudinit
+              - value: false
               - value: ""
           total: 2
           type: table
@@ -175,6 +179,15 @@ actions:
     patchType: merge
     type: patch
   - body:
+      gracePeriod: 0
+    dangerous: true
+    icon: bolt
+    id: force-stop
+    label: Force stop
+    message: Powers the guest off at once, like pulling the plug, without waiting for it to shut down. Unsaved data in the guest is lost. Use it when Stop hangs.
+    request: PUT subresources.kubevirt.io/v1 virtualmachines/stop
+    type: subresource
+  - body:
       apiVersion: snapshot.kubevirt.io/v1beta1
       kind: VirtualMachineSnapshot
       metadata:
@@ -194,6 +207,32 @@ actions:
         type: string
         validateMessage: Lower-case letters, digits and dashes.
     label: Snapshot…
+    type: create
+  - body:
+      apiVersion: clone.kubevirt.io/v1beta1
+      kind: VirtualMachineClone
+      metadata:
+        generateName: gpu-ubuntu-clone-
+      spec:
+        source:
+          apiGroup: kubevirt.io
+          kind: VirtualMachine
+          name: gpu-ubuntu
+        target:
+          apiGroup: kubevirt.io
+          kind: VirtualMachine
+          name: gpu-ubuntu-clone
+    dangerous: false
+    icon: content_copy
+    id: clone
+    inputs:
+      - default: gpu-ubuntu-clone
+        label: New VM name
+        name: name
+        type: string
+        validateMessage: Lower-case letters, digits and dashes.
+    label: Clone…
+    message: Creates a VirtualMachineClone that copies this VM (through a snapshot) into a new VM, so the disks must be on snapshot-capable storage. KubeVirt regenerates the MAC addresses and the SMBIOS serial of the copy.
     type: create
 alerts:
   - id: vm-error

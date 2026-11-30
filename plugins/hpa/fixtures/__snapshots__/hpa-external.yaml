@@ -1,0 +1,45 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: autoscaling/HorizontalPodAutoscaler batch/consumer
+columns:
+  - name: Status
+    value: Active
+  - name: Desired
+    value: 4
+  - name: Targets
+    value: queue_depth 12/30, memory 320Mi/500Mi
+actions:
+  - body:
+      spec:
+        maxReplicas: 30
+        minReplicas: 1
+    dangerous: false
+    icon: tune
+    id: set-range
+    inputs:
+      - default: 1
+        label: Min replicas
+        name: min
+        type: int
+        validateMessage: Min must be at least 1 and no more than max.
+      - default: 30
+        label: Max replicas
+        name: max
+        type: int
+        validateMessage: Max must be at least 1 and no less than min.
+    label: Set replica range…
+    message: Changes minReplicas and maxReplicas. The HPA scales the target within the new range.
+    patchType: merge
+    type: patch
+  - body:
+      spec:
+        behavior:
+          scaleDown:
+            selectPolicy: null
+    dangerous: false
+    icon: play_arrow
+    id: resume-scale-down
+    label: Resume scale-down
+    message: Removes behavior.scaleDown.selectPolicy, so scale-down uses the default policy again.
+    patchType: merge
+    type: patch
+status: 'HPAs: 1 · at max: 0 · no metrics: 0 · unable to scale: 0'

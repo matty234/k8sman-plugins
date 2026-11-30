@@ -74,6 +74,10 @@ panel:
               status: "True"
               type: Ready
             - lastProbeTime: null
+              lastTransitionTime: "2026-11-11T16:27:20Z"
+              status: "True"
+              type: AgentConnected
+            - lastProbeTime: null
               lastTransitionTime: null
               message: All of the VMI's DVs are bound and ready
               reason: AllDVsReady
@@ -145,16 +149,62 @@ panel:
       summary: "1"
       title: Launcher pod
     - blocks:
+        - columns:
+            - mono: true
+              name: Mount
+              type: text
+            - name: Type
+              type: text
+            - mono: true
+              name: Disk
+              type: text
+            - name: Used
+              type: text
+            - name: Use
+              type: text
+          empty: The guest agent reports no filesystems.
+          limit: 20
+          rows:
+            - - value: /
+              - value: ext4
+              - value: sda1
+              - value: 2 / 8 GiB
+              - severity: ok
+                value: 25%
+            - - value: /data
+              - value: xfs
+              - value: sdb
+              - value: 9 / 10 GiB
+              - severity: error
+                value: 90%
+          total: 2
+          type: table
+        - columns:
+            - mono: true
+              name: Logged-in user
+              type: text
+            - name: Since
+              type: timestamp
+          limit: 20
+          rows:
+            - - value: ubuntu
+              - value: "2026-01-01T00:00:00Z"
+          total: 1
+          type: table
+      icon: storage
+      summary: 2 filesystems
+      title: Guest
+    - blocks:
         - format: number
           label: CPU (vCPUs in use, 5m rate)
           max: 2
           type: bar
           value: 0.35
-        - format: quantity
-          label: Memory (resident set of the guest)
+        - format: bytes
+          label: Memory (used by the guest)
           max: 4.294967296e+09
           type: bar
-          value: 1.50464512e+09
+          value: 1.073741824e+09
         - items:
             - label: Network receive
               type: text
@@ -162,6 +212,21 @@ panel:
             - label: Network transmit
               type: text
               value: 5 KiB/s
+            - label: Disk read
+              type: text
+              value: 3 MiB/s
+            - label: Disk write
+              type: text
+              value: 20 KiB/s
+            - label: Read IOPS
+              type: text
+              value: 120 IOPS
+            - label: Write IOPS
+              type: text
+              value: 45 IOPS
+            - label: vCPU wait (s/s, all vCPUs ready but not on a host CPU)
+              type: text
+              value: 0.012 s/s
           type: fields
       icon: speed
       title: Usage
@@ -172,4 +237,12 @@ actions:
     id: pause
     label: Pause
     request: PUT subresources.kubevirt.io/v1 virtualmachineinstances/pause
+    type: subresource
+  - body: {}
+    dangerous: true
+    icon: restart_alt
+    id: soft-reboot
+    label: Soft reboot
+    message: Reboots inside the guest through the guest agent or ACPI. The VirtualMachineInstance and its pod stay; the guest's processes are interrupted.
+    request: PUT subresources.kubevirt.io/v1 virtualmachineinstances/softreboot
     type: subresource

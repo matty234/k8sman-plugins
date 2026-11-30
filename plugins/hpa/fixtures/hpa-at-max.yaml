@@ -1,0 +1,59 @@
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api
+  namespace: shop
+  uid: 22222222-0000-0000-0000-000000000002
+  creationTimestamp: "2025-09-01T00:00:00Z"
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
+status:
+  currentReplicas: 10
+  desiredReplicas: 10
+  currentMetrics:
+    - type: Resource
+      resource:
+        name: cpu
+        current:
+          averageUtilization: 180
+          averageValue: 360m
+    - type: Resource
+      resource:
+        name: memory
+        current:
+          averageUtilization: 62
+          averageValue: 300Mi
+  conditions:
+    - type: AbleToScale
+      status: "True"
+      reason: ReadyForNewScale
+      message: recommended size matches current size
+      lastTransitionTime: "2025-12-31T22:00:00Z"
+    - type: ScalingActive
+      status: "True"
+      reason: ValidMetricFound
+      message: the HPA was able to successfully calculate a replica count from cpu resource utilization (percentage of request)
+      lastTransitionTime: "2025-12-31T22:00:00Z"
+    - type: ScalingLimited
+      status: "True"
+      reason: TooManyReplicas
+      message: the desired replica count is more than the maximum replica count
+      lastTransitionTime: "2025-12-31T23:30:00Z"

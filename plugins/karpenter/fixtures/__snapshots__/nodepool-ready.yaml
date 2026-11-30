@@ -9,9 +9,24 @@ columns:
     value: cpu=1000, memory=2000Gi
   - name: Consolidation
     value: WhenEmptyOrUnderutilized
+  - name: Weight
+    value: 10
+  - name: CPU used
+    value: 3.2
 panel:
+  refresh: 5
   sections:
     - blocks:
+        - format: quantity
+          label: CPU in use
+          max: 1000
+          type: bar
+          value: 32
+        - format: quantity
+          label: Memory in use
+          max: 2.147483648e+12
+          type: bar
+          value: 1.37438953472e+11
         - items:
             - label: Nodes
               type: number
@@ -26,8 +41,16 @@ panel:
               type: text
               value: cpu=1000, memory=2000Gi
             - label: Node class
+              link:
+                group: karpenter.k8s.aws
+                kind: EC2NodeClass
+                name: default
+                namespace: ""
               type: text
               value: default
+            - label: Weight
+              type: number
+              value: 10
             - label: Consolidation
               type: text
               value: WhenEmptyOrUnderutilized
@@ -43,4 +66,128 @@ panel:
           type: conditions
       icon: layers
       title: NodePool
+    - blocks:
+        - columns:
+            - name: Name
+              type: text
+            - name: Node
+              type: text
+            - name: Type
+              type: text
+            - name: Capacity
+              type: text
+            - name: Zone
+              type: text
+            - name: Ready
+              type: status
+            - name: Created
+              type: age
+          empty: No node claims.
+          limit: 20
+          rows:
+            - - link:
+                  group: karpenter.sh
+                  kind: NodeClaim
+                  name: general-klmno
+                  namespace: ""
+                value: general-klmno
+              - value: null
+              - value: c6i.2xlarge
+              - value: on-demand
+              - value: us-east-1b
+              - value: Not ready
+              - value: "2025-12-31T23:50:00Z"
+            - - link:
+                  group: karpenter.sh
+                  kind: NodeClaim
+                  name: general-abcde
+                  namespace: ""
+                value: general-abcde
+              - link:
+                  group: ""
+                  kind: Node
+                  name: ip-10-0-1-10.ec2.internal
+                  namespace: ""
+                value: ip-10-0-1-10.ec2.internal
+              - value: m5.xlarge
+              - value: spot
+              - value: us-east-1a
+              - value: Ready
+              - value: "2025-12-31T10:00:00Z"
+          total: 2
+          type: table
+      icon: memory
+      summary: "2"
+      title: Node claims
+    - blocks:
+        - items:
+            - label: Policy
+              type: text
+              value: WhenEmptyOrUnderutilized
+            - label: Consolidate after
+              type: text
+              value: 1m
+            - label: Expire after
+              type: text
+              value: 720h
+            - label: Termination grace period
+              type: text
+              value: 48h
+          type: fields
+        - columns:
+            - name: Nodes
+              type: text
+            - name: Reasons
+              type: text
+            - mono: true
+              name: Schedule
+              type: text
+            - name: Duration
+              type: text
+          limit: 20
+          rows:
+            - - value: 10%
+              - value: ""
+              - value: null
+              - value: null
+            - - value: "0"
+              - value: Drifted, Underutilized
+              - value: 0 9 * * mon-fri
+              - value: 8h
+          total: 2
+          type: table
+      icon: tune
+      title: Disruption
+    - blocks:
+        - columns:
+            - mono: true
+              name: Key
+              type: text
+            - name: Operator
+              type: text
+            - name: Values
+              type: text
+            - name: Min values
+              type: number
+          limit: 20
+          rows:
+            - - value: karpenter.sh/capacity-type
+              - value: In
+              - value: on-demand, spot
+              - value: null
+            - - value: karpenter.k8s.aws/instance-cpu
+              - value: Gt
+              - value: "3"
+              - value: 2
+          total: 2
+          type: table
+      icon: tune
+      summary: "2"
+      title: Requirements
+    - blocks:
+        - items:
+            - dedicated=batch:NoSchedule
+          type: chips
+      icon: warning
+      title: Taints
 status: 'NodePools: 1 · not ready: 0'

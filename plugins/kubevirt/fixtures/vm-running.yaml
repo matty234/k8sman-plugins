@@ -211,6 +211,12 @@ status:
       name: default
       podInterfaceName: eth0
       queueCount: 1
+    - infoSource: guest-agent
+      interfaceName: docker0
+      ipAddress: 172.17.0.1
+      ipAddresses:
+        - 172.17.0.1
+      mac: 02:42:ac:11:00:01
   launcherContainerImageVersion: quay.io/kubevirt/virt-launcher:v1.9.1
   machine:
     type: pc-q35-rhel9.8.0

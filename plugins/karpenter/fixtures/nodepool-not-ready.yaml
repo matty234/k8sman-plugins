@@ -9,7 +9,14 @@ spec:
     spec:
       nodeClassRef:
         name: missing
+  limits:
+    cpu: "100"
+    memory: 400Gi
 status:
+  resources:
+    nodes: "12"
+    cpu: "95"
+    memory: 200Gi
   conditions:
     - type: Ready
       status: "False"

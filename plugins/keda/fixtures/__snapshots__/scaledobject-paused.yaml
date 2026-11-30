@@ -1,0 +1,155 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: keda.sh/ScaledObject shop/batch-api
+columns:
+  - name: Ready
+    value: Paused
+  - name: Target
+    value: Deployment/batch-api
+  - name: Min
+    value: 0
+  - name: Max
+    value: 100
+  - name: Triggers
+    value: cron
+  - name: Active
+    value: false
+  - name: Fallback
+    value: false
+panel:
+  refresh: 5
+  sections:
+    - badge:
+        severity: info
+        text: Paused
+      blocks:
+        - severity: info
+          text: Autoscaling is paused at 3 replicas.
+          type: message
+        - items:
+            - severity: info
+              text: Paused
+          type: badges
+        - items:
+            - label: Target
+              link:
+                group: apps
+                kind: Deployment
+                name: batch-api
+                namespace: shop
+              type: text
+              value: Deployment/batch-api
+            - label: Min replicas
+              type: number
+              value: 0
+            - label: Max replicas
+              type: number
+              value: 100
+            - label: Idle replicas
+              type: number
+              value: 0
+            - label: Polling interval
+              type: text
+              value: 30s
+            - label: Cooldown period
+              type: text
+              value: 300s
+            - label: Paused replicas
+              type: text
+              value: "3"
+          type: fields
+      icon: auto_awesome
+      title: Scaling
+    - blocks:
+        - columns:
+            - name: Type
+              type: text
+            - name: Name
+              type: text
+            - name: Metric type
+              type: text
+            - name: Authentication
+              type: text
+            - detail: true
+              name: Metadata
+              type: code
+          limit: 20
+          rows:
+            - - value: cron
+              - value: null
+              - value: null
+              - value: null
+              - value: |-
+                  desiredReplicas: "5"
+                  end: 0 18 * * 1-5
+                  start: 0 8 * * 1-5
+                  timezone: Europe/London
+          total: 1
+          type: table
+      icon: bolt
+      summary: "1"
+      title: Triggers
+    - blocks:
+        - conditions:
+            - lastTransitionTime: "2025-12-31T20:00:00Z"
+              message: Unable to get metrics while paused
+              reason: ScaledObjectCheckFailed
+              status: "False"
+              type: Ready
+            - lastTransitionTime: "2025-12-31T20:00:00Z"
+              message: ScaledObject is paused
+              reason: ScaledObjectPaused
+              status: "True"
+              type: Paused
+          type: conditions
+      title: Conditions
+actions:
+  - body:
+      metadata:
+        annotations:
+          autoscaling.keda.sh/paused-replicas: "3"
+    dangerous: false
+    icon: stop
+    id: pause-at
+    inputs:
+      - default: 3
+        label: Replicas
+        name: replicas
+        type: int
+        validateMessage: Enter 0 or more.
+    label: Pause at replicas…
+    message: KEDA scales the workload to this number and stops autoscaling.
+    patchType: merge
+    type: patch
+  - body:
+      metadata:
+        annotations:
+          autoscaling.keda.sh/paused: null
+          autoscaling.keda.sh/paused-replicas: null
+    dangerous: false
+    icon: play_arrow
+    id: resume
+    label: Resume
+    patchType: merge
+    type: patch
+  - body:
+      spec:
+        maxReplicaCount: 100
+        minReplicaCount: 0
+    dangerous: false
+    icon: tune
+    id: set-range
+    inputs:
+      - default: 0
+        label: Min replicas
+        name: min
+        type: int
+        validateMessage: Min must be 0 or more and no larger than max; max must be at least 1.
+      - default: 100
+        label: Max replicas
+        name: max
+        type: int
+        validateMessage: Min must be 0 or more and no larger than max; max must be at least 1.
+    label: Set replica range…
+    patchType: merge
+    type: patch
+status: 'ScaledObjects: 1 · not ready: 0 · fallback: 0 · paused: 1 (info)'

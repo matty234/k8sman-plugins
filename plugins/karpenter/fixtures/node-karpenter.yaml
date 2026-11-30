@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: Node
+metadata:
+  name: ip-10-0-1-10.ec2.internal
+  uid: 11111111-0000-0000-0000-000000000006
+  creationTimestamp: "2025-12-31T10:02:00Z"
+  labels:
+    karpenter.sh/nodepool: general
+    karpenter.sh/capacity-type: spot
+    node.kubernetes.io/instance-type: m5.xlarge
+    topology.kubernetes.io/zone: us-east-1a
+  annotations:
+    karpenter.sh/do-not-disrupt: "true"
+status:
+  conditions:
+    - {type: Ready, status: "True"}
+---
+apiVersion: karpenter.sh/v1
+kind: NodeClaim
+metadata:
+  name: general-abcde
+  creationTimestamp: "2025-12-31T10:00:00Z"
+  labels:
+    karpenter.sh/nodepool: general
+status:
+  nodeName: ip-10-0-1-10.ec2.internal
+  conditions:
+    - {type: Ready, status: "True"}
+    - {type: Drifted, status: "True", reason: NodePoolDrift, lastTransitionTime: "2025-12-31T23:30:00Z"}
+---
+apiVersion: karpenter.sh/v1
+kind: NodeClaim
+metadata:
+  name: general-other
+  creationTimestamp: "2025-12-31T10:00:00Z"
+  labels:
+    karpenter.sh/nodepool: general
+status:
+  nodeName: ip-10-0-9-9.ec2.internal

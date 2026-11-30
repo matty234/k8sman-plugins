@@ -11,6 +11,8 @@ columns:
     value: m5.xlarge
   - name: Capacity
     value: spot
+  - name: Expires
+    value: "2026-01-30T10:00:00Z"
 panel:
   refresh: 30
   sections:
@@ -19,6 +21,8 @@ panel:
             - text: Launched
             - text: Registered
             - text: Initialized
+            - severity: info
+              text: Consolidatable
           type: badges
         - items:
             - label: Node
@@ -49,6 +53,22 @@ panel:
             - label: Node class
               type: text
               value: default
+            - label: Disruption
+              severity: info
+              type: text
+              value: Consolidatable
+            - label: Expires
+              type: until
+              value: "2026-01-30T10:00:00Z"
+            - copy: true
+              label: Provider ID
+              mono: true
+              type: text
+              value: aws:///us-east-1a/i-0123456789abcdef0
+            - label: Image ID
+              mono: true
+              type: text
+              value: ami-0aaa111122223333
           type: fields
         - conditions:
             - status: "True"
@@ -60,7 +80,35 @@ panel:
             - reason: Ready
               status: "True"
               type: Ready
+            - status: "True"
+              type: Consolidatable
           type: conditions
       icon: memory
       title: NodeClaim
+    - blocks:
+        - columns:
+            - name: Resource
+              type: text
+            - name: Capacity
+              type: quantity
+            - name: Allocatable
+              type: quantity
+          limit: 20
+          rows:
+            - - value: cpu
+              - value: "4"
+              - value: 3920m
+            - - value: memory
+              - value: 16Gi
+              - value: 14Gi
+            - - value: pods
+              - value: "58"
+              - value: "58"
+            - - value: ephemeral-storage
+              - value: 20Gi
+              - value: 18Gi
+          total: 4
+          type: table
+      icon: memory
+      title: Resources
 status: 'NodeClaims: 1 · not ready: 0'

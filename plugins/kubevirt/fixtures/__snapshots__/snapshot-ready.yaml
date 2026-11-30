@@ -54,3 +54,32 @@ panel:
           type: conditions
       icon: backup
       title: Snapshot
+actions:
+  - body:
+      apiVersion: snapshot.kubevirt.io/v1beta1
+      kind: VirtualMachineRestore
+      metadata:
+        generateName: kv-ubuntu-test-before-upgrade-restore-
+      spec:
+        target:
+          apiGroup: kubevirt.io
+          kind: VirtualMachine
+          name: kv-ubuntu-test
+        targetReadinessPolicy: WaitGracePeriod
+        virtualMachineSnapshotName: kv-ubuntu-test-before-upgrade
+    dangerous: true
+    icon: history
+    id: restore
+    inputs:
+      - default: WaitGracePeriod
+        label: When the VM is running
+        name: targetReadinessPolicy
+        options:
+          - WaitGracePeriod
+          - StopTarget
+          - FailImmediate
+          - WaitEventually
+        type: enum
+    label: Restore…
+    message: Replaces the disks of the source VM with the snapshot's. With StopTarget a running VM is stopped first; otherwise the restore waits (or fails) while the VM runs. The VM's current disk contents are lost.
+    type: create

@@ -1,0 +1,26 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: batch-api
+  namespace: shop
+  creationTimestamp: "2025-09-01T00:00:00Z"
+  annotations:
+    autoscaling.keda.sh/paused-replicas: "3"
+spec:
+  scaleTargetRef:
+    name: batch-api
+  minReplicaCount: 0
+  idleReplicaCount: 0
+  triggers:
+    - type: cron
+      metadata:
+        timezone: Europe/London
+        start: 0 8 * * 1-5
+        end: 0 18 * * 1-5
+        desiredReplicas: "5"
+status:
+  hpaName: keda-hpa-batch-api
+  pausedReplicaCount: 3
+  conditions:
+    - {type: Ready, status: "False", reason: ScaledObjectCheckFailed, message: "Unable to get metrics while paused", lastTransitionTime: "2025-12-31T20:00:00Z"}
+    - {type: Paused, status: "True", reason: ScaledObjectPaused, message: ScaledObject is paused, lastTransitionTime: "2025-12-31T20:00:00Z"}

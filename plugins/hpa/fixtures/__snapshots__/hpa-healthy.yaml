@@ -1,0 +1,67 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: autoscaling/HorizontalPodAutoscaler shop/web
+columns:
+  - name: Status
+    value: Active
+  - name: Desired
+    value: 3
+  - name: Targets
+    value: cpu 45%/70%
+actions:
+  - body:
+      spec:
+        maxReplicas: 10
+        minReplicas: 2
+    dangerous: false
+    icon: tune
+    id: set-range
+    inputs:
+      - default: 2
+        label: Min replicas
+        name: min
+        type: int
+        validateMessage: Min must be at least 1 and no more than max.
+      - default: 10
+        label: Max replicas
+        name: max
+        type: int
+        validateMessage: Max must be at least 1 and no less than min.
+    label: Set replica range…
+    message: Changes minReplicas and maxReplicas. The HPA scales the target within the new range.
+    patchType: merge
+    type: patch
+  - body:
+      spec:
+        metrics:
+          - resource:
+              name: cpu
+              target:
+                averageUtilization: 70
+                type: Utilization
+            type: Resource
+    dangerous: false
+    icon: memory
+    id: set-cpu-target
+    inputs:
+      - default: 70
+        label: CPU utilization target (%)
+        name: cpu
+        type: int
+        validateMessage: Enter a percentage from 1 to 100.
+    label: Set CPU target…
+    message: Changes the target average CPU utilization of the HPA's CPU metric. The other metrics stay as they are.
+    patchType: merge
+    type: patch
+  - body:
+      spec:
+        behavior:
+          scaleDown:
+            selectPolicy: Disabled
+    dangerous: false
+    icon: stop
+    id: pause-scale-down
+    label: Pause scale-down
+    message: Sets behavior.scaleDown.selectPolicy to Disabled. The HPA can still scale up but stops removing replicas until you resume.
+    patchType: merge
+    type: patch
+status: 'HPAs: 1 · at max: 0 · no metrics: 0 · unable to scale: 0'

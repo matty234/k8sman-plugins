@@ -1,19 +1,21 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/matty234/k8sman/main/schema/plugin.v1.json
 #
 # KubeVirt (kubevirt.io) and CDI: virtual machines, their instances, disks and
-# networks, migrations, DataVolumes, snapshots, restores, instance types and
-# preferences. Start and Stop are patch actions; the rest of the VM actions
-# run `virtctl` on your computer (see the "virtctl" block of VirtualMachine's
-# actions, written to be replaced by native subresource actions).
+# networks, migrations, DataVolumes, snapshots, restores, clones, instance types
+# and preferences, plus the KubeVirt CR, pools and migration policies. Start,
+# Stop, Resize memory and Resize CPU are patch actions; Force stop, Restart,
+# Live migrate, Pause, Soft reboot and hot-attach / detach of disks use
+# KubeVirt's subresource API; snapshots, restores and clones are created
+# objects; only VNC and SSH run `virtctl` on your computer.
 # Without a cluster: k8sman-server plugin test plugins/kubevirt
 apiVersion: k8sman.dev/v1
 id: kubevirt
 name: KubeVirt
-version: 0.1.1
+version: 0.1.2
 description: Virtual machines on Kubernetes. Status, disks, networks, instances, migrations, DataVolumes, snapshots and instance types, with power, migration and snapshot actions, templates and alerts.
 authors: [k8sman community]
 homepage: https://kubevirt.io
-minAppVersion: "0.2.20"
+minAppVersion: "0.2.22"
 
 permissions:
   read:
@@ -23,6 +25,10 @@ permissions:
     - cdi.kubevirt.io/DataVolume
     - snapshot.kubevirt.io/VirtualMachineSnapshot
     - snapshot.kubevirt.io/VirtualMachineRestore
+    - clone.kubevirt.io/VirtualMachineClone
+    - kubevirt.io/KubeVirt
+    - pool.kubevirt.io/VirtualMachinePool
+    - migrations.kubevirt.io/MigrationPolicy
     - instancetype.kubevirt.io/VirtualMachineClusterInstancetype
     - instancetype.kubevirt.io/VirtualMachineInstancetype
     - instancetype.kubevirt.io/VirtualMachineClusterPreference
@@ -30,13 +36,23 @@ permissions:
     - /Pod
   patch:
     - kubevirt.io/VirtualMachine
+  readSubresources:
+    - kubevirt.io/VirtualMachineInstance/filesystemlist
+    - kubevirt.io/VirtualMachineInstance/userlist
   subresources:
+    - kubevirt.io/VirtualMachine/start
+    - kubevirt.io/VirtualMachine/stop
     - kubevirt.io/VirtualMachine/restart
     - kubevirt.io/VirtualMachine/migrate
+    - kubevirt.io/VirtualMachine/addvolume
+    - kubevirt.io/VirtualMachine/removevolume
     - kubevirt.io/VirtualMachineInstance/pause
     - kubevirt.io/VirtualMachineInstance/unpause
+    - kubevirt.io/VirtualMachineInstance/softreboot
   create:
     - snapshot.kubevirt.io/VirtualMachineSnapshot
+    - snapshot.kubevirt.io/VirtualMachineRestore
+    - clone.kubevirt.io/VirtualMachineClone
   commands: [virtctl]
   prometheus: true
 
@@ -49,6 +65,10 @@ nav:
     - kubevirt.io/VirtualMachineInstanceMigration
     - snapshot.kubevirt.io/VirtualMachineSnapshot
     - snapshot.kubevirt.io/VirtualMachineRestore
+    - clone.kubevirt.io/VirtualMachineClone
+    - pool.kubevirt.io/VirtualMachinePool
+    - migrations.kubevirt.io/MigrationPolicy
+    - kubevirt.io/KubeVirt
     - instancetype.kubevirt.io/VirtualMachineClusterInstancetype
     - instancetype.kubevirt.io/VirtualMachineInstancetype
     - instancetype.kubevirt.io/VirtualMachineClusterPreference
@@ -63,6 +83,8 @@ kinds:
       # spec.runStrategy, or the legacy spec.running as Always / Halted.
       strategy: 'object.spec.?runStrategy.orValue(object.spec.?running.hasValue() ? (object.spec.running ? "Always" : "Halted") : "")'
       ready: conditionTrue(object, "Ready")
+      # Set when a spec change needs a restart to take effect (a hotplug the cluster could not do live).
+      restartRequired: conditionTrue(object, "RestartRequired")
       shouldRun: 'variables.strategy in ["Always", "RerunOnFailure", "Once"]'
       isError: 'variables.status.startsWith("Error") || variables.status in ["ErrImagePull", "ImagePullBackOff", "CrashLoopBackOff", "DataVolumeError"]'
       severity: >-
@@ -81,6 +103,7 @@ kinds:
       volumes: >-
         object.spec.template.spec.?volumes.orValue([]).map(v, {
           "name": v.name,
+          "hotplug": v.?persistentVolumeClaim.?hotpluggable.orValue(false) || v.?dataVolume.?hotpluggable.orValue(false),
           "type": v.map(k, k).filter(k, k != "name").join(", "),
           "bus": object.spec.template.spec.domain.devices.?disks.orValue([]).filter(d, d.name == v.name).map(d, d.?disk.?bus.orValue(d.?cdrom.?bus.orValue(d.?lun.?bus.orValue("")))).join(""),
           "source": v.?containerDisk.hasValue() ? v.containerDisk.image :
@@ -92,6 +115,10 @@ kinds:
                     v.?secret.hasValue() ? v.secret.secretName :
                     v.?emptyDisk.hasValue() ? string(v.emptyDisk.?capacity.orValue("")) : ""
         })
+      # Volumes added to the running VM with "Attach disk" (hotpluggable: true).
+      hotplugNames: >-
+        object.spec.template.spec.?volumes.orValue([]).filter(v,
+        v.?persistentVolumeClaim.?hotpluggable.orValue(false) || v.?dataVolume.?hotpluggable.orValue(false)).map(v, v.name)
       dataVolumeNames: 'object.spec.template.spec.?volumes.orValue([]).filter(v, v.?dataVolume.hasValue()).map(v, v.dataVolume.name)'
       pvcRefs: 'object.spec.template.spec.?volumes.orValue([]).filter(v, v.?persistentVolumeClaim.hasValue()).map(v, ref("", "PersistentVolumeClaim", ns, v.persistentVolumeClaim.claimName))'
       dvRefs: 'variables.dataVolumeNames.map(n, ref("cdi.kubevirt.io", "DataVolume", ns, n))'
@@ -148,6 +175,8 @@ kinds:
       cpu:
         query: '"sum(rate(kubevirt_vmi_cpu_usage_seconds_total{namespace=" + promQuote(ns) + ", name=" + promQuote(object.metadata.name) + "}[5m]))"'
       memory:
+        query: '"sum(kubevirt_vmi_memory_used_bytes{namespace=" + promQuote(ns) + ", name=" + promQuote(object.metadata.name) + "})"'
+      memoryResident:
         query: '"sum(kubevirt_vmi_memory_resident_bytes{namespace=" + promQuote(ns) + ", name=" + promQuote(object.metadata.name) + "})"'
       memoryTotal:
         query: '"sum(kubevirt_vmi_memory_domain_bytes{namespace=" + promQuote(ns) + ", name=" + promQuote(object.metadata.name) + "})"'
@@ -155,6 +184,17 @@ kinds:
         query: '"sum(rate(kubevirt_vmi_network_receive_bytes_total{namespace=" + promQuote(ns) + ", name=" + promQuote(object.metadata.name) + "}[5m]))"'
       tx:
         query: '"sum(rate(kubevirt_vmi_network_transmit_bytes_total{namespace=" + promQuote(ns) + ", name=" + promQuote(object.metadata.name) + "}[5m]))"'
+      diskRead:
+        query: '"sum(rate(kubevirt_vmi_storage_read_traffic_bytes_total{namespace=" + promQuote(ns) + ", name=" + promQuote(object.metadata.name) + "}[5m]))"'
+      diskWrite:
+        query: '"sum(rate(kubevirt_vmi_storage_write_traffic_bytes_total{namespace=" + promQuote(ns) + ", name=" + promQuote(object.metadata.name) + "}[5m]))"'
+      iopsRead:
+        query: '"sum(rate(kubevirt_vmi_storage_iops_read_total{namespace=" + promQuote(ns) + ", name=" + promQuote(object.metadata.name) + "}[5m]))"'
+      iopsWrite:
+        query: '"sum(rate(kubevirt_vmi_storage_iops_write_total{namespace=" + promQuote(ns) + ", name=" + promQuote(object.metadata.name) + "}[5m]))"'
+      # Summed over the vCPUs: seconds per second the vCPUs were runnable but waiting for a host CPU.
+      vcpuWait:
+        query: '"sum(rate(kubevirt_vmi_vcpu_wait_seconds_total{namespace=" + promQuote(ns) + ", name=" + promQuote(object.metadata.name) + "}[5m]))"'
     panel:
       generic: collapse
       sections:
@@ -174,6 +214,11 @@ kinds:
               when: 'variables.shouldRun && !variables.ready && !variables.isError && variables.status != "Paused" && condition(object, "Ready").hasValue()'
               title: '"Should be running, but is not ready"'
               text: 'string(condition(object, "Ready").value().?message.orValue(variables.status))'
+            - type: message
+              severity: warning
+              when: variables.restartRequired
+              title: '"Restart to apply changes"'
+              text: 'string(condition(object, "RestartRequired").value().?message.orValue("A change to the spec needs the VM to restart before the guest sees it."))'
             - type: badges
               items:
                 - text: 'variables.ready ? "Ready" : "Not ready"'
@@ -207,6 +252,8 @@ kinds:
                     [variables.instancetype,
                      object.spec.template.spec.domain.?cpu.hasValue() ? string(int(variables.vcpu)) + " vCPU" : "",
                      variables.memory].filter(s, s != "").join(" / ")
+                - label: Memory hotplug limit
+                  value: object.spec.template.spec.domain.?memory.?maxGuest
             - type: table
               when: size(object.status.?stateChangeRequests.orValue([])) > 0
               rows: 'object.status.stateChangeRequests'
@@ -233,7 +280,7 @@ kinds:
                   link: 'ref("", "Node", related.vmi.status.nodeName)'
                   when: related.vmi.status.?nodeName.hasValue()
                 - label: IP addresses
-                  value: 'related.vmi.status.?interfaces.orValue([]).map(i, i.?ipAddresses.orValue([])).flatten().join(", ")'
+                  value: 'related.vmi.status.?interfaces.orValue([]).filter(i, i.?name.orValue("") != "").map(i, i.?ipAddresses.orValue([])).flatten().join(", ")'
                   mono: true
                   copy: true
                 - label: Guest OS
@@ -274,6 +321,7 @@ kinds:
                 - {name: Type, value: item.type}
                 - {name: Bus, value: item.bus}
                 - {name: Source, value: item.source, mono: true}
+                - {name: Hotplug, type: bool, value: item.hotplug}
                 - name: Status
                   type: status
                   value: >-
@@ -298,10 +346,10 @@ kinds:
                 - {name: Model, value: item.model}
                 - name: IP addresses
                   mono: true
-                  value: 'related.?vmi.?status.?interfaces.orValue([]).filter(x, x.name == item.name).map(x, x.?ipAddresses.orValue([]).join(", ")).join("")'
+                  value: 'related.?vmi.?status.?interfaces.orValue([]).filter(x, x.?name.orValue("") == item.name).map(x, x.?ipAddresses.orValue([]).join(", ")).join("")'
                 - name: MAC
                   mono: true
-                  value: 'related.?vmi.?status.?interfaces.orValue([]).filter(x, x.name == item.name).map(x, x.?mac.orValue("")).join("")'
+                  value: 'related.?vmi.?status.?interfaces.orValue([]).filter(x, x.?name.orValue("") == item.name).map(x, x.?mac.orValue("")).join("")'
             - type: links
               when: size(variables.nadRefs) > 0
               items: variables.nadRefs
@@ -340,7 +388,7 @@ kinds:
 
         - title: Usage
           icon: speed
-          when: size(metrics.cpu) > 0 || size(metrics.memory) > 0
+          when: size(metrics.cpu) > 0 || size(metrics.memory) > 0 || size(metrics.memoryResident) > 0
           blocks:
             - type: bar
               label: CPU (vCPUs in use, 5m rate)
@@ -352,17 +400,42 @@ kinds:
                   : variables.vcpu
               format: number
             - type: bar
-              label: Memory (resident set of the guest)
+              label: Memory (used by the guest)
               when: size(metrics.memory) > 0 && size(metrics.memoryTotal) > 0
               value: metrics.memory[0].value
               max: metrics.memoryTotal[0].value
-              format: quantity
-            - type: fields
+              format: bytes
+            - type: bar
+              label: Memory (host resident set)
+              when: size(metrics.memory) == 0 && size(metrics.memoryResident) > 0 && size(metrics.memoryTotal) > 0
+              value: metrics.memoryResident[0].value
+              max: metrics.memoryTotal[0].value
+              format: bytes
+            - &usageFields
+              type: fields
               items:
                 - label: Network receive
                   value: 'size(metrics.rx) > 0 ? string(int(metrics.rx[0].value / 1024.0)) + " KiB/s" : ""'
                 - label: Network transmit
                   value: 'size(metrics.tx) > 0 ? string(int(metrics.tx[0].value / 1024.0)) + " KiB/s" : ""'
+                - label: Disk read
+                  value: >-
+                    size(metrics.diskRead) == 0 ? "" :
+                    metrics.diskRead[0].value >= 1048576.0
+                      ? string(double(int(metrics.diskRead[0].value / 104857.6)) / 10.0) + " MiB/s"
+                      : string(int(metrics.diskRead[0].value / 1024.0)) + " KiB/s"
+                - label: Disk write
+                  value: >-
+                    size(metrics.diskWrite) == 0 ? "" :
+                    metrics.diskWrite[0].value >= 1048576.0
+                      ? string(double(int(metrics.diskWrite[0].value / 104857.6)) / 10.0) + " MiB/s"
+                      : string(int(metrics.diskWrite[0].value / 1024.0)) + " KiB/s"
+                - label: Read IOPS
+                  value: 'size(metrics.iopsRead) > 0 ? string(int(metrics.iopsRead[0].value)) + " IOPS" : ""'
+                - label: Write IOPS
+                  value: 'size(metrics.iopsWrite) > 0 ? string(int(metrics.iopsWrite[0].value)) + " IOPS" : ""'
+                - label: vCPU wait (s/s, all vCPUs ready but not on a host CPU)
+                  value: 'size(metrics.vcpuWait) > 0 ? string(double(int(metrics.vcpuWait[0].value * 1000.0)) / 1000.0) + " s/s" : ""'
 
     actions:
       # Patch actions: spec.runStrategy, or the legacy spec.running when that is what the VM uses.
@@ -384,13 +457,104 @@ kinds:
           type: merge
           body: 'object.spec.?running.hasValue() ? dyn({"spec": {"running": false}}) : dyn({"spec": {"runStrategy": "Halted"}})'
 
+      # runStrategy Manual: nothing in the spec says whether it runs, so the
+      # start and stop subresources do it.
+      - id: start-manual
+        label: Start
+        icon: play_arrow
+        dangerous: false
+        when: 'variables.strategy == "Manual" && variables.status == "Stopped"'
+        subresource:
+          name: start
+          group: subresources.kubevirt.io
+          version: v1
+      - id: stop-manual
+        label: Stop
+        icon: stop
+        dangerous: true
+        message: The guest is shut down (the VirtualMachineInstance is deleted) and the VM keeps its disks.
+        when: 'variables.strategy == "Manual" && variables.status in ["Running", "Paused", "Starting", "Migrating"]'
+        subresource:
+          name: stop
+          group: subresources.kubevirt.io
+          version: v1
+      - id: force-stop
+        label: Force stop
+        icon: bolt
+        dangerous: true
+        message: >-
+          Powers the guest off at once, like pulling the plug, without waiting for it to shut down.
+          Unsaved data in the guest is lost. Use it when Stop hangs.
+        when: 'variables.status in ["Running", "Paused", "Stopping", "Terminating", "Starting", "Migrating"] || (variables.status.startsWith("Error") && object.status.?created.orValue(false))'
+        subresource:
+          name: stop
+          group: subresources.kubevirt.io
+          version: v1
+          body: '{"gracePeriod": 0}'
+
+      # Memory hotplug: a running VM gets the new size live through virtio-mem
+      # when the cluster's VM rollout strategy is LiveUpdate and the size is
+      # within spec.template.spec.domain.memory.maxGuest; otherwise the VM is
+      # marked RestartRequired and takes it at its next restart.
+      - id: resize-memory
+        label: Resize memory…
+        icon: memory
+        dangerous: false
+        when: '!object.spec.?instancetype.hasValue() && variables.memory != ""'
+        message: >-
+          A running VM changes size live when the cluster uses the LiveUpdate rollout strategy and the
+          guest supports virtio-mem (Linux 5.8+, Windows with the virtio-mem driver); otherwise it takes
+          the new size at its next restart. Shrinking a running VM only returns memory the guest can free.
+        inputs:
+          - name: memory
+            label: Guest memory (e.g. 8Gi)
+            default: variables.memory
+            validate: >-
+              isQuantity(input.memory) && quantity(input.memory).isGreaterThan(quantity("0")) &&
+              (!object.spec.template.spec.domain.?memory.?maxGuest.hasValue() ||
+               !quantity(input.memory).isGreaterThan(quantity(object.spec.template.spec.domain.memory.maxGuest)))
+            validateMessage: >-
+              A quantity such as 8Gi, no more than the hotplug limit
+              (spec.template.spec.domain.memory.maxGuest) when the VM sets one.
+        patch:
+          type: merge
+          body: '{"spec": {"template": {"spec": {"domain": {"memory": {"guest": input.memory}}}}}}'
+
+      # CPU hotplug: like memory, a running VM gets the sockets live when the
+      # cluster's VM rollout strategy is LiveUpdate and the count is within
+      # spec.template.spec.domain.cpu.maxSockets.
+      - id: resize-cpu
+        label: Resize CPU…
+        icon: memory
+        dangerous: false
+        when: '!object.spec.?instancetype.hasValue()'
+        message: >-
+          A running VM gets the new socket count live when the cluster uses the LiveUpdate rollout
+          strategy and the VM is within its maxSockets; otherwise it is marked RestartRequired and takes
+          the new count at its next restart. Each socket adds the VM's cores and threads per socket.
+        inputs:
+          - name: sockets
+            label: Sockets
+            type: int
+            default: 'int(object.spec.template.spec.domain.?cpu.?sockets.orValue(1))'
+            validate: >-
+              input.sockets >= 1 &&
+              (!object.spec.template.spec.domain.?cpu.?maxSockets.hasValue() ||
+               input.sockets <= int(object.spec.template.spec.domain.cpu.maxSockets))
+            validateMessage: >-
+              At least 1, and no more than the hotplug limit
+              (spec.template.spec.domain.cpu.maxSockets) when the VM sets one.
+        patch:
+          type: merge
+          body: '{"spec": {"template": {"spec": {"domain": {"cpu": {"sockets": input.sockets}}}}}}'
+
       # Native: KubeVirt's subresource API and a snapshot object (k8sman 0.2.20).
       - id: restart
         label: Restart
         icon: restart_alt
         dangerous: true
         message: The VirtualMachineInstance is deleted and started again.
-        when: 'variables.status == "Running"'
+        when: 'variables.status == "Running" || variables.restartRequired'
         subresource:
           name: restart
           group: subresources.kubevirt.io
@@ -421,6 +585,90 @@ kinds:
              "metadata": {"name": input.name},
              "spec": {"source": {"apiGroup": "kubevirt.io", "kind": "VirtualMachine", "name": object.metadata.name}}}
 
+      - id: clone
+        label: Clone…
+        icon: content_copy
+        dangerous: false
+        message: >-
+          Creates a VirtualMachineClone that copies this VM (through a snapshot) into a new VM, so the
+          disks must be on snapshot-capable storage. KubeVirt regenerates the MAC addresses and the
+          SMBIOS serial of the copy.
+        inputs:
+          - name: name
+            label: New VM name
+            default: object.metadata.name + "-clone"
+            validate: input.name.matches("^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+            validateMessage: Lower-case letters, digits and dashes.
+        create:
+          kind: clone.kubevirt.io/VirtualMachineClone
+          body: >-
+            {"apiVersion": "clone.kubevirt.io/v1beta1", "kind": "VirtualMachineClone",
+             "metadata": {"generateName": object.metadata.name + "-clone-"},
+             "spec": {"source": {"apiGroup": "kubevirt.io", "kind": "VirtualMachine", "name": object.metadata.name},
+                      "target": {"apiGroup": "kubevirt.io", "kind": "VirtualMachine", "name": input.name}}}
+
+      # Disk hotplug through the VM's addvolume / removevolume subresources: the
+      # volume is attached to the running VMI and recorded in the VM as hotpluggable.
+      - id: attach-disk
+        label: Attach disk…
+        icon: storage
+        dangerous: false
+        when: 'variables.status == "Running"'
+        message: >-
+          Attaches an existing PersistentVolumeClaim or DataVolume to the running VM as a hotplugged
+          disk. The guest sees a new SCSI (or virtio) disk; it is not mounted for you. The claim must
+          be in this namespace and Filesystem or Block mode on storage that supports hotplug.
+        inputs:
+          - name: source
+            label: Source kind
+            type: enum
+            options: [PersistentVolumeClaim, DataVolume]
+            default: '"PersistentVolumeClaim"'
+          - name: claim
+            label: PVC or DataVolume name
+            validate: input.claim.matches("^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$")
+            validateMessage: A DNS-1123 name (lower-case letters, digits, dashes and dots).
+          - name: name
+            label: "Volume name in the VM (empty: the claim name)"
+            default: '""'
+            validate: input.name == "" || input.name.matches("^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+            validateMessage: Empty, or lower-case letters, digits and dashes.
+          - name: bus
+            label: Disk bus
+            type: enum
+            options: [scsi, virtio]
+            default: '"scsi"'
+        subresource:
+          name: addvolume
+          group: subresources.kubevirt.io
+          version: v1
+          body: >-
+            {"name": input.name != "" ? input.name : input.claim,
+             "disk": {"name": input.name != "" ? input.name : input.claim, "disk": {"bus": input.bus}},
+             "volumeSource": input.source == "PersistentVolumeClaim"
+               ? {"persistentVolumeClaim": {"claimName": input.claim, "hotpluggable": true}}
+               : {"dataVolume": {"name": input.claim, "hotpluggable": true}}}
+      - id: detach-disk
+        label: Detach disk…
+        icon: storage
+        dangerous: true
+        when: 'variables.status == "Running" && size(variables.hotplugNames) > 0'
+        message: >-
+          Detaches a hotplugged disk from the running VM. Unmount it in the guest first: removing a disk
+          that is in use can lose data. The PVC or DataVolume itself is kept.
+        inputs:
+          - name: name
+            label: Hotplugged volume
+            default: variables.hotplugNames[0]
+            validate: input.name in variables.hotplugNames
+            validateMessage: >-
+              Must be one of the VM's hotplugged volumes (the Hotplug column of Disks and volumes).
+        subresource:
+          name: removevolume
+          group: subresources.kubevirt.io
+          version: v1
+          body: '{"name": input.name}'
+
       # The serial console is built into k8sman (Serial console in the inspector).
       # VNC needs a local viewer: virtctl launches one (virtctl must be on PATH).
       - id: virtctl-vnc
@@ -432,6 +680,15 @@ kinds:
           command: virtctl
           args: [vnc, --context, $CONTEXT, -n, $NAMESPACE, $NAME]
           background: true
+      # A dock terminal; $NAME is expanded inside the argument (k9s style, per argument).
+      - id: virtctl-ssh
+        label: SSH (virtctl)
+        icon: terminal
+        dangerous: false
+        when: 'variables.status == "Running"'
+        shell:
+          command: virtctl
+          args: [ssh, --context, $CONTEXT, -n, $NAMESPACE, vm/$NAME]
 
     alerts:
       - id: vm-not-ready
@@ -454,6 +711,22 @@ kinds:
         severity: warning
         when: 'variables.status == "Paused"'
         message: '"Paused"'
+      - id: vm-restart-required
+        label: VMs with changes waiting for a restart
+        severity: warning
+        when: variables.restartRequired
+        message: '"Restart required: " + string(condition(object, "RestartRequired").value().?message.orValue("a spec change is not applied yet"))'
+        since: condition(object, "RestartRequired").value().?lastTransitionTime.orValue(object.metadata.creationTimestamp)
+      - id: vm-wont-migrate
+        label: VMs that will not live-migrate
+        severity: warning
+        when: >-
+          variables.status == "Running" && object.spec.template.spec.?evictionStrategy.orValue("") == "LiveMigrate" &&
+          condition(object, "LiveMigratable").hasValue() && condition(object, "LiveMigratable").value().?status.orValue("") == "False"
+        message: >-
+          "Wants to live-migrate but cannot (" + string(condition(object, "LiveMigratable").value().?reason.orValue("no reason")) + ": " +
+          string(condition(object, "LiveMigratable").value().?message.orValue("")) + "). A node drain will be blocked by this VM."
+        since: condition(object, "LiveMigratable").value().?lastTransitionTime.orValue(object.metadata.creationTimestamp)
     status:
       label: VMs
       counts:
@@ -593,6 +866,18 @@ kinds:
           name: unpause
           group: subresources.kubevirt.io
           version: v1
+      - id: soft-reboot
+        label: Soft reboot
+        icon: restart_alt
+        dangerous: true
+        message: >-
+          Reboots inside the guest through the guest agent or ACPI. The VirtualMachineInstance and its
+          pod stay; the guest's processes are interrupted.
+        when: 'object.?status.?phase.orValue("") == "Running" && !conditionTrue(object, "Paused")'
+        subresource:
+          name: softreboot
+          group: subresources.kubevirt.io
+          version: v1
     variables:
       phase: object.?status.?phase.orValue("")
       ready: conditionTrue(object, "Ready")
@@ -609,7 +894,7 @@ kinds:
       - name: Node
         value: object.?status.?nodeName
       - name: IP
-        value: 'object.?status.?interfaces.orValue([]).map(i, i.?ipAddress.orValue("")).filter(ip, ip != "").join(", ")'
+        value: 'object.?status.?interfaces.orValue([]).filter(i, i.?name.orValue("") != "").map(i, i.?ipAddress.orValue("")).filter(ip, ip != "").join(", ")'
         description: The first interface's address
       - name: Ready
         type: bool
@@ -622,6 +907,18 @@ kinds:
         kind: /Pod
         selector: '{"kubevirt.io/created-by": object.metadata.uid}'
     metrics: *vmiMetrics
+    # Asked of the guest agent: only while the VMI runs and the agent is connected.
+    subresources:
+      filesystems:
+        name: filesystemlist
+        group: subresources.kubevirt.io
+        version: v1
+        when: 'object.?status.?phase.orValue("") == "Running" && conditionTrue(object, "AgentConnected")'
+      users:
+        name: userlist
+        group: subresources.kubevirt.io
+        version: v1
+        when: 'object.?status.?phase.orValue("") == "Running" && conditionTrue(object, "AgentConnected")'
     panel:
       generic: collapse
       sections:
@@ -686,7 +983,7 @@ kinds:
             - type: table
               rows: object.status.interfaces
               columns:
-                - {name: Interface, value: 'item.?name.orValue("")', mono: true}
+                - {name: Interface, value: 'item.?name.orValue(item.?interfaceName.orValue(""))', mono: true}
                 - {name: IP addresses, value: 'item.?ipAddresses.orValue([]).join(", ")', mono: true}
                 - {name: MAC, value: 'item.?mac.orValue("")', mono: true}
                 - {name: Link, value: 'item.?linkState.orValue("")'}
@@ -741,9 +1038,43 @@ kinds:
                 - {name: Node, value: 'item.spec.?nodeName.orValue("")'}
                 - {name: Age, type: age, value: item.metadata.creationTimestamp}
 
+        - title: Guest
+          icon: storage
+          when: has(subresources.filesystems) || has(subresources.users)
+          summary: >-
+            has(subresources.filesystems)
+              ? string(size(subresources.filesystems.?items.orValue([]))) + " filesystems" : ""
+          blocks:
+            - type: table
+              when: has(subresources.filesystems)
+              rows: subresources.filesystems.?items.orValue([])
+              empty: The guest agent reports no filesystems.
+              columns:
+                - {name: Mount, value: 'item.?mountPoint.orValue("")', mono: true}
+                - {name: Type, value: 'item.?fileSystemType.orValue("")'}
+                - {name: Disk, value: 'item.?diskName.orValue("")', mono: true}
+                - name: Used
+                  value: >-
+                    item.?totalBytes.orValue(0) > 0
+                      ? string(double(int(double(item.usedBytes) / 107374182.4)) / 10.0) + " / " +
+                        string(double(int(double(item.totalBytes) / 107374182.4)) / 10.0) + " GiB"
+                      : ""
+                - name: Use
+                  value: 'item.?totalBytes.orValue(0) > 0 ? string(item.?usedBytes.orValue(0) * 100 / item.totalBytes) + "%" : ""'
+                  severity: >-
+                    item.?totalBytes.orValue(0) == 0 ? "neutral" :
+                    double(item.?usedBytes.orValue(0)) / double(item.totalBytes) >= 0.9 ? "error" :
+                    double(item.?usedBytes.orValue(0)) / double(item.totalBytes) >= 0.8 ? "warning" : "ok"
+            - type: table
+              when: has(subresources.users) && size(subresources.users.?items.orValue([])) > 0
+              rows: subresources.users.?items.orValue([])
+              columns:
+                - {name: Logged-in user, value: 'item.?domain.orValue("") != "" ? item.domain + "\\" + item.?userName.orValue("") : item.?userName.orValue("")', mono: true}
+                - {name: Since, type: timestamp, value: 'item.?loginTime.hasValue() ? string(timestamp(int(item.loginTime))) : ""'}
+
         - title: Usage
           icon: speed
-          when: size(metrics.cpu) > 0 || size(metrics.memory) > 0
+          when: size(metrics.cpu) > 0 || size(metrics.memory) > 0 || size(metrics.memoryResident) > 0
           blocks:
             - type: bar
               label: CPU (vCPUs in use, 5m rate)
@@ -752,17 +1083,18 @@ kinds:
               max: variables.vcpu
               format: number
             - type: bar
-              label: Memory (resident set of the guest)
+              label: Memory (used by the guest)
               when: size(metrics.memory) > 0 && size(metrics.memoryTotal) > 0
               value: metrics.memory[0].value
               max: metrics.memoryTotal[0].value
-              format: quantity
-            - type: fields
-              items:
-                - label: Network receive
-                  value: 'size(metrics.rx) > 0 ? string(int(metrics.rx[0].value / 1024.0)) + " KiB/s" : ""'
-                - label: Network transmit
-                  value: 'size(metrics.tx) > 0 ? string(int(metrics.tx[0].value / 1024.0)) + " KiB/s" : ""'
+              format: bytes
+            - type: bar
+              label: Memory (host resident set)
+              when: size(metrics.memory) == 0 && size(metrics.memoryResident) > 0 && size(metrics.memoryTotal) > 0
+              value: metrics.memoryResident[0].value
+              max: metrics.memoryTotal[0].value
+              format: bytes
+            - *usageFields
 
   # ------------------------------------------------ VirtualMachineInstanceMigration
   kubevirt.io/VirtualMachineInstanceMigration:
@@ -959,6 +1291,30 @@ kinds:
     variables:
       phase: object.?status.?phase.orValue("")
       ready: object.?status.?readyToUse.orValue(false)
+    actions:
+      - id: restore
+        label: Restore…
+        icon: history
+        dangerous: true
+        when: variables.ready
+        message: >-
+          Replaces the disks of the source VM with the snapshot's. With StopTarget a running VM is
+          stopped first; otherwise the restore waits (or fails) while the VM runs. The VM's current
+          disk contents are lost.
+        inputs:
+          - name: targetReadinessPolicy
+            label: When the VM is running
+            type: enum
+            options: [WaitGracePeriod, StopTarget, FailImmediate, WaitEventually]
+            default: '"WaitGracePeriod"'
+        create:
+          kind: snapshot.kubevirt.io/VirtualMachineRestore
+          body: >-
+            {"apiVersion": "snapshot.kubevirt.io/v1beta1", "kind": "VirtualMachineRestore",
+             "metadata": {"generateName": object.metadata.name + "-restore-"},
+             "spec": {"target": {"apiGroup": "kubevirt.io", "kind": "VirtualMachine", "name": object.spec.source.name},
+                      "virtualMachineSnapshotName": object.metadata.name,
+                      "targetReadinessPolicy": input.targetReadinessPolicy}}
     columns:
       - name: Phase
         type: status
@@ -1080,6 +1436,198 @@ kinds:
               kind: VirtualMachine
               name: ${vm}
             virtualMachineSnapshotName: ${snapshot}
+
+  # ---------------------------------------------------- VirtualMachineClone
+  clone.kubevirt.io/VirtualMachineClone:
+    icon: content_copy
+    variables:
+      phase: object.?status.?phase.orValue("")
+    columns:
+      - name: Phase
+        type: status
+        value: variables.phase
+      - name: Source
+        value: object.spec.?source.?name
+      - name: Target
+        value: 'object.spec.?target.?name.orValue(object.?status.?targetName.orValue(""))'
+    panel:
+      generic: collapse
+      sections:
+        - title: Clone
+          icon: content_copy
+          badge:
+            text: variables.phase
+            severity: 'variables.phase == "Failed" ? "error" : variables.phase == "Succeeded" ? "ok" : "info"'
+          blocks:
+            - type: message
+              severity: error
+              when: 'variables.phase == "Failed"'
+              title: '"Clone failed"'
+              text: 'string(condition(object, "Ready").hasValue() ? condition(object, "Ready").value().?message.orValue("see the conditions") : "see the conditions")'
+            - type: fields
+              items:
+                - label: Phase
+                  type: status
+                  value: variables.phase
+                - label: Source
+                  value: 'object.spec.source.?kind.orValue("VirtualMachine") + "/" + object.spec.source.name'
+                  link: 'ref(object.spec.source.?apiGroup.orValue("kubevirt.io"), object.spec.source.?kind.orValue("VirtualMachine"), ns, object.spec.source.name)'
+                  when: object.spec.?source.?name.hasValue()
+                - label: Target
+                  value: 'object.spec.target.?kind.orValue("VirtualMachine") + "/" + object.spec.target.name'
+                  link: 'ref(object.spec.target.?apiGroup.orValue("kubevirt.io"), object.spec.target.?kind.orValue("VirtualMachine"), ns, object.spec.target.name)'
+                  when: object.spec.?target.?name.hasValue()
+            - type: conditions
+    alerts:
+      - id: clone-failed
+        label: VM clones failed
+        severity: error
+        when: 'variables.phase == "Failed"'
+        message: '"Clone of " + object.spec.?source.?name.orValue("?") + " failed: " + string(condition(object, "Ready").hasValue() ? condition(object, "Ready").value().?message.orValue("no reason reported") : "no reason reported")'
+        since: object.metadata.creationTimestamp
+
+  # ------------------------------------------------------------------- KubeVirt
+  # The install's configuration object (usually kubevirt/kubevirt in the kubevirt namespace).
+  kubevirt.io/KubeVirt:
+    icon: settings
+    variables:
+      phase: object.?status.?phase.orValue("")
+      version: object.?status.?observedKubeVirtVersion.orValue("")
+      rollout: 'object.spec.?configuration.?vmRolloutStrategy.orValue("not set (KubeVirt default)")'
+      gates: 'object.spec.?configuration.?developerConfiguration.?featureGates.orValue([])'
+    columns:
+      - name: Version
+        value: variables.version
+      - name: Phase
+        type: status
+        value: variables.phase
+      - name: Rollout strategy
+        value: variables.rollout
+    panel:
+      generic: collapse
+      sections:
+        - title: KubeVirt
+          icon: settings
+          badge:
+            text: variables.phase
+            severity: 'variables.phase == "Deployed" ? "ok" : variables.phase == "Deleted" ? "warning" : "info"'
+          blocks:
+            - type: fields
+              items:
+                - label: Version
+                  value: variables.version
+                  mono: true
+                - label: Phase
+                  type: status
+                  value: variables.phase
+                - label: VM rollout strategy
+                  value: variables.rollout
+                - label: Default eviction strategy
+                  value: object.spec.?configuration.?evictionStrategy
+                - label: Max hotplug ratio
+                  value: 'object.spec.?configuration.?liveUpdateConfiguration.?maxHotplugRatio.hasValue() ? string(object.spec.configuration.liveUpdateConfiguration.maxHotplugRatio) : ""'
+                - label: Max guest memory
+                  value: object.spec.?configuration.?liveUpdateConfiguration.?maxGuest
+                - label: Max CPU sockets
+                  value: 'object.spec.?configuration.?liveUpdateConfiguration.?maxCpuSockets.hasValue() ? string(object.spec.configuration.liveUpdateConfiguration.maxCpuSockets) : ""'
+                - label: Operator version
+                  value: object.?status.?operatorVersion
+                  mono: true
+                - label: Target version
+                  value: object.?status.?targetKubeVirtVersion
+                  mono: true
+                  when: object.?status.?targetKubeVirtVersion.orValue("") != object.?status.?observedKubeVirtVersion.orValue("")
+            - type: chips
+              when: size(variables.gates) > 0
+              items: variables.gates
+            - type: conditions
+
+  # ----------------------------------------------------- VirtualMachinePool
+  # Scale is the app's own action.
+  pool.kubevirt.io/VirtualMachinePool:
+    icon: layers
+    variables:
+      replicas: 'object.spec.?replicas.orValue(1)'
+      ready: 'object.?status.?readyReplicas.orValue(0)'
+      selector: 'object.spec.?selector.?matchLabels.orValue({})'
+      template: >-
+        [object.spec.?virtualMachineTemplate.?spec.?runStrategy.hasValue() ? "runStrategy " + object.spec.virtualMachineTemplate.spec.runStrategy : "",
+         object.spec.?virtualMachineTemplate.?spec.?instancetype.hasValue() ? "instancetype " + object.spec.virtualMachineTemplate.spec.instancetype.name : "",
+         object.spec.?virtualMachineTemplate.?spec.?template.?spec.?domain.?cpu.?cores.hasValue() ? string(object.spec.virtualMachineTemplate.spec.template.spec.domain.cpu.cores) + " cores" : "",
+         object.spec.?virtualMachineTemplate.?spec.?template.?spec.?domain.?memory.?guest.hasValue() ? string(object.spec.virtualMachineTemplate.spec.template.spec.domain.memory.guest) + " memory" : ""].filter(s, s != "").join(" · ")
+    columns:
+      - name: Ready
+        value: 'string(variables.ready) + "/" + string(variables.replicas)'
+        description: status.readyReplicas / spec.replicas
+      - name: Template
+        value: variables.template
+    panel:
+      generic: collapse
+      sections:
+        - title: Pool
+          icon: layers
+          badge:
+            text: 'string(variables.ready) + "/" + string(variables.replicas) + " ready"'
+            severity: 'variables.ready >= variables.replicas ? "ok" : "warning"'
+          blocks:
+            - type: fields
+              items:
+                - label: Replicas (desired)
+                  value: string(variables.replicas)
+                - label: Replicas (existing)
+                  value: 'object.?status.?replicas.hasValue() ? string(object.status.replicas) : ""'
+                - label: Ready replicas
+                  value: string(variables.ready)
+                - label: Selector
+                  value: 'variables.selector.map(k, k + "=" + string(variables.selector[k])).join(", ")'
+                  mono: true
+                - label: Template
+                  value: variables.template
+                - label: Label selector (status)
+                  value: object.?status.?labelSelector
+                  mono: true
+            - type: conditions
+
+  # ----------------------------------------------------------- MigrationPolicy
+  migrations.kubevirt.io/MigrationPolicy:
+    icon: sync_alt
+    variables:
+      nsSelector: 'object.spec.?selectors.?namespaceSelector.orValue({})'
+      vmiSelector: 'object.spec.?selectors.?virtualMachineInstanceSelector.orValue({})'
+    columns:
+      - name: Auto-converge
+        type: bool
+        value: 'object.spec.?allowAutoConverge.orValue(false)'
+      - name: Post-copy
+        type: bool
+        value: 'object.spec.?allowPostCopy.orValue(false)'
+      - name: Bandwidth
+        value: object.spec.?bandwidthPerMigration
+        type: quantity
+    panel:
+      generic: collapse
+      sections:
+        - title: Migration policy
+          icon: sync_alt
+          blocks:
+            - type: fields
+              items:
+                - label: Allow auto-converge
+                  type: bool
+                  value: 'object.spec.?allowAutoConverge.orValue(false)'
+                - label: Allow post-copy
+                  type: bool
+                  value: 'object.spec.?allowPostCopy.orValue(false)'
+                - label: Bandwidth per migration
+                  value: object.spec.?bandwidthPerMigration
+                - label: Completion timeout per GiB (s)
+                  value: 'object.spec.?completionTimeoutPerGiB.hasValue() ? string(object.spec.completionTimeoutPerGiB) : ""'
+                - label: Namespace selector
+                  value: 'variables.nsSelector.map(k, k + "=" + string(variables.nsSelector[k])).join(", ")'
+                  mono: true
+                - label: VMI selector
+                  value: 'variables.vmiSelector.map(k, k + "=" + string(variables.vmiSelector[k])).join(", ")'
+                  mono: true
 
   # ---------------------------------------------- instance types and preferences
   instancetype.kubevirt.io/VirtualMachineClusterInstancetype:

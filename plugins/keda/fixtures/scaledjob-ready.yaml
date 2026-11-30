@@ -1,0 +1,58 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledJob
+metadata:
+  name: thumbnails
+  namespace: shop
+  uid: 33333333-0000-0000-0000-000000000001
+  creationTimestamp: "2025-09-01T00:00:00Z"
+spec:
+  maxReplicaCount: 10
+  pollingInterval: 30
+  successfulJobsHistoryLimit: 5
+  failedJobsHistoryLimit: 5
+  scalingStrategy:
+    strategy: accurate
+  jobTargetRef:
+    template:
+      spec:
+        restartPolicy: Never
+        containers:
+          - name: worker
+            image: example/thumbnailer:1.4
+  triggers:
+    - type: rabbitmq
+      authenticationRef:
+        name: rabbitmq-auth
+      metadata:
+        queueName: images
+        mode: QueueLength
+        value: "5"
+status:
+  lastActiveTime: "2025-12-31T23:58:00Z"
+  conditions:
+    - {type: Ready, status: "True", reason: ScaledJobReady, message: ScaledJob is defined correctly and is ready to scaling, lastTransitionTime: "2025-09-01T00:00:10Z"}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: thumbnails-abcde
+  namespace: shop
+  creationTimestamp: "2025-12-31T23:58:00Z"
+  ownerReferences:
+    - {apiVersion: keda.sh/v1alpha1, kind: ScaledJob, name: thumbnails, uid: 33333333-0000-0000-0000-000000000001}
+status:
+  startTime: "2025-12-31T23:58:02Z"
+  active: 1
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: thumbnails-fghij
+  namespace: shop
+  creationTimestamp: "2025-12-31T23:30:00Z"
+  ownerReferences:
+    - {apiVersion: keda.sh/v1alpha1, kind: ScaledJob, name: thumbnails, uid: 33333333-0000-0000-0000-000000000001}
+status:
+  startTime: "2025-12-31T23:30:01Z"
+  conditions:
+    - {type: Complete, status: "True", lastTransitionTime: "2025-12-31T23:31:00Z"}

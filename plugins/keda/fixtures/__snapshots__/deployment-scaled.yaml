@@ -1,0 +1,34 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: apps/Deployment shop/web
+panel:
+  refresh: 5
+  sections:
+    - after: status
+      blocks:
+        - columns:
+            - name: ScaledObject
+              type: text
+            - name: Ready
+              type: status
+            - name: Replicas
+              type: text
+            - name: Triggers
+              type: text
+            - name: Paused
+              type: bool
+          limit: 20
+          rows:
+            - - link:
+                  group: keda.sh
+                  kind: ScaledObject
+                  name: web
+                  namespace: shop
+                value: web
+              - value: Ready
+              - value: 2–20
+              - value: prometheus, cpu
+              - value: false
+          total: 1
+          type: table
+      icon: auto_awesome
+      title: KEDA

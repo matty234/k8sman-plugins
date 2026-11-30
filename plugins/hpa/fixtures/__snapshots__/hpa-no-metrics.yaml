@@ -1,0 +1,73 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: autoscaling/HorizontalPodAutoscaler batch/worker
+columns:
+  - name: Status
+    value: No metrics
+  - name: Desired
+    value: 2
+  - name: Targets
+    value: cpu <unknown>/60%
+actions:
+  - body:
+      spec:
+        maxReplicas: 5
+        minReplicas: 1
+    dangerous: false
+    icon: tune
+    id: set-range
+    inputs:
+      - default: 1
+        label: Min replicas
+        name: min
+        type: int
+        validateMessage: Min must be at least 1 and no more than max.
+      - default: 5
+        label: Max replicas
+        name: max
+        type: int
+        validateMessage: Max must be at least 1 and no less than min.
+    label: Set replica range…
+    message: Changes minReplicas and maxReplicas. The HPA scales the target within the new range.
+    patchType: merge
+    type: patch
+  - body:
+      spec:
+        metrics:
+          - resource:
+              name: cpu
+              target:
+                averageUtilization: 60
+                type: Utilization
+            type: Resource
+    dangerous: false
+    icon: memory
+    id: set-cpu-target
+    inputs:
+      - default: 60
+        label: CPU utilization target (%)
+        name: cpu
+        type: int
+        validateMessage: Enter a percentage from 1 to 100.
+    label: Set CPU target…
+    message: Changes the target average CPU utilization of the HPA's CPU metric. The other metrics stay as they are.
+    patchType: merge
+    type: patch
+  - body:
+      spec:
+        behavior:
+          scaleDown:
+            selectPolicy: Disabled
+    dangerous: false
+    icon: stop
+    id: pause-scale-down
+    label: Pause scale-down
+    message: Sets behavior.scaleDown.selectPolicy to Disabled. The HPA can still scale up but stops removing replicas until you resume.
+    patchType: merge
+    type: patch
+alerts:
+  - id: metrics-unavailable
+    message: 'FailedGetResourceMetric: the HPA was unable to compute the replica count: failed to get cpu utilization: unable to get metrics for resource cpu: no metrics returned from resource metrics API'
+    section: workloads
+    severity: critical
+    since: "2025-12-31T12:05:00Z"
+status: 'HPAs: 1 · at max: 0 · no metrics: 1 · unable to scale: 0 (critical)'
