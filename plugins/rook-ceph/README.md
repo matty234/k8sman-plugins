@@ -21,9 +21,9 @@ run.
   - **Prometheus** section when the Ceph mgr metrics are scraped:
     `ceph_health_status`, OSDs up and in, raw capacity, and the fullest
     pools (`ceph_pool_percent_used` joined with `ceph_pool_metadata`). The
-    queries are not limited to one cluster: with several Ceph clusters in one
-    Prometheus they sum or list all of them. Everything else works without
-    Prometheus.
+    queries are scoped with the `namespace` label that the Rook mgr
+    ServiceMonitor adds, so several Ceph clusters in one Prometheus stay
+    apart. Everything else works without Prometheus.
 - **CephBlockPool**: phase, replication or erasure coding, failure domain,
   device class, mirroring and compression; mirroring health; quotas; the
   StorageClasses (RBD provisioner, `parameters.pool` or `dataPool`, and
@@ -43,6 +43,9 @@ run.
 - **CephObjectStoreUser, CephClient, CephFilesystemSubVolumeGroup,
   CephBlockPoolRadosNamespace and CephNFS**: phase and the key settings
   (store and quotas, caps, filesystem and pool, NFS servers and their Pods).
+- **CephObjectRealm, CephObjectZoneGroup, CephObjectZone and
+  csi.ceph.io CephConnection**: phase and key settings (the zone's zone group
+  and endpoints, the connection's monitors).
 - **Alerts** (Overview, Storage): `HEALTH_ERR` (critical) and `HEALTH_WARN`
   (warning), each with its most severe check; raw capacity over 75%
   (warning) and 85% (critical); a cluster not Ready for 15 minutes; failing

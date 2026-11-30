@@ -1,0 +1,37 @@
+# Written by `k8sman-server plugin test --update`: review changes before committing.
+object: ceph.rook.io/CephObjectZone rook-ceph/my-zone
+columns:
+  - name: Phase
+    value: Ready
+  - name: Zone group
+    value: my-zonegroup
+  - name: Endpoints
+    value: http://rook-ceph-rgw-my-store.rook-ceph.svc:80
+panel:
+  sections:
+    - badge:
+        severity: ok
+        text: Ready
+      blocks:
+        - items:
+            - label: Phase
+              severity: ok
+              type: status
+              value: Ready
+            - label: Zone group
+              link:
+                group: ceph.rook.io
+                kind: CephObjectZoneGroup
+                name: my-zonegroup
+                namespace: rook-ceph
+              type: text
+              value: my-zonegroup
+            - label: Custom endpoints
+              type: text
+              value: http://rook-ceph-rgw-my-store.rook-ceph.svc:80
+            - label: Keep pools on delete
+              type: bool
+              value: true
+          type: fields
+      icon: public
+      title: Zone

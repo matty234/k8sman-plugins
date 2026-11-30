@@ -22,7 +22,7 @@ panel:
               type: text
               value: rook-ceph-client-backup
           type: fields
-        - message: 'plugin.yaml:1221:21: sort: can''t order map values'
+        - message: 'plugin.yaml:1239:21: sort: can''t order map values'
           type: error
       icon: key
       title: Client

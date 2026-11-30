@@ -36,6 +36,9 @@ panel:
             - label: Secure port
               type: text
               value: 443
+            - label: Advertised endpoint
+              type: url
+              value: http://rook-ceph-rgw-my-store.rook-ceph.svc:80
             - label: Keep pools on delete
               type: bool
               value: false

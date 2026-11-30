@@ -6,6 +6,9 @@ metadata:
   creationTimestamp: "2025-06-01T10:00:00Z"
 spec:
   metadataPool:
+    deviceClass: ssd
+    erasureCoded: {codingChunks: 0, dataChunks: 0}
+    mirroring: {}
     replicated:
       size: 3
       requireSafeReplicaSize: true

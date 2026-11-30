@@ -29,6 +29,10 @@ permissions:
     - ceph.rook.io/CephFilesystemSubVolumeGroup
     - ceph.rook.io/CephBlockPoolRadosNamespace
     - ceph.rook.io/CephNFS
+    - ceph.rook.io/CephObjectRealm
+    - ceph.rook.io/CephObjectZoneGroup
+    - ceph.rook.io/CephObjectZone
+    - csi.ceph.io/CephConnection
     - objectbucket.io/ObjectBucketClaim
     - storage.k8s.io/StorageClass
     - /Pod
@@ -49,6 +53,10 @@ nav:
     - ceph.rook.io/CephFilesystemSubVolumeGroup
     - ceph.rook.io/CephBlockPoolRadosNamespace
     - ceph.rook.io/CephNFS
+    - ceph.rook.io/CephObjectRealm
+    - ceph.rook.io/CephObjectZoneGroup
+    - ceph.rook.io/CephObjectZone
+    - csi.ceph.io/CephConnection
 
 kinds:
   # ------------------------------------------------------------------ CephCluster
@@ -116,19 +124,19 @@ kinds:
         limit: 500
     metrics:
       healthStatus:
-        query: '"ceph_health_status"'
+        query: '"ceph_health_status{namespace=" + promQuote(ns) + "}"'
       total:
-        query: '"sum(ceph_cluster_total_bytes)"'
+        query: '"sum(ceph_cluster_total_bytes{namespace=" + promQuote(ns) + "})"'
       used:
-        query: '"sum(ceph_cluster_total_used_bytes)"'
+        query: '"sum(ceph_cluster_total_used_bytes{namespace=" + promQuote(ns) + "})"'
       osdUp:
-        query: '"sum(ceph_osd_up)"'
+        query: '"sum(ceph_osd_up{namespace=" + promQuote(ns) + "})"'
       osdIn:
-        query: '"sum(ceph_osd_in)"'
+        query: '"sum(ceph_osd_in{namespace=" + promQuote(ns) + "})"'
       osds:
-        query: '"count(ceph_osd_up)"'
+        query: '"count(ceph_osd_up{namespace=" + promQuote(ns) + "})"'
       pools:
-        query: '"100 * (ceph_pool_percent_used * on(pool_id) group_left(name) ceph_pool_metadata)"'
+        query: '"100 * (ceph_pool_percent_used{namespace=" + promQuote(ns) + "} * on(pool_id) group_left(name) ceph_pool_metadata{namespace=" + promQuote(ns) + "})"'
 
     hideColumns: [datadirhostpath, moncount, fsid]
     columns:
@@ -281,8 +289,10 @@ kinds:
                   value: object.?status.?message
                 - label: Used
                   value: >-
-                    variables.hasCap ? string(int(variables.usedPct)) + "% (" + string(int(variables.used / 1073741824.0)) +
-                    " of " + string(int(variables.total / 1073741824.0)) + " GiB)" : ""
+                    variables.hasCap ? string(int(variables.usedPct)) + "% (" +
+                    (variables.total >= 1099511627776.0
+                      ? string(double(int(variables.used / 109951162777.6)) / 10.0) + " of " + string(double(int(variables.total / 109951162777.6)) / 10.0) + " TiB"
+                      : string(int(variables.used / 1073741824.0)) + " of " + string(int(variables.total / 1073741824.0)) + " GiB") + ")" : ""
                 - label: Last checked
                   type: age
                   value: object.?status.?ceph.?lastChecked
@@ -453,10 +463,12 @@ kinds:
                 - name: Node
                   value: item.name
                 - name: Devices
-                  value: item.?devices.orValue([]).map(d, d.?name.orValue(d.?fullpath.orValue(""))).join(", ")
+                  value: >-
+                    size(item.?devices.orValue([])) > 3 ? string(size(item.devices)) + " devices" :
+                    item.?devices.orValue([]).map(d, d.?name.orValue(d.?fullpath.orValue(""))).join(", ")
                 - name: Device filter
                   mono: true
-                  value: item.?deviceFilter
+                  value: item.?deviceFilter.orValue(item.?devicePathFilter.orValue(""))
         - title: Configuration
           icon: settings
           blocks:
@@ -521,7 +533,7 @@ kinds:
       replication: >-
         object.spec.?replicated.?size.orValue(0) > 0 ?
           string(object.spec.replicated.size) + "x replicated" :
-        object.spec.?erasureCoded.hasValue() ?
+        object.spec.?erasureCoded.?dataChunks.orValue(0) > 0 ?
           "EC " + string(object.spec.erasureCoded.?dataChunks.orValue(0)) + "+" + string(object.spec.erasureCoded.?codingChunks.orValue(0)) : ""
       mirrorOn: object.spec.?mirroring.?enabled.orValue(false)
       phaseSeverity: >-
@@ -542,7 +554,7 @@ kinds:
     metrics:
       usage:
         query: >-
-          '100 * (ceph_pool_percent_used * on(pool_id) group_left(name) ceph_pool_metadata{name=' + promQuote(object.spec.?name.orValue(object.metadata.name)) + '})'
+          '100 * (ceph_pool_percent_used{namespace=' + promQuote(ns) + '} * on(pool_id) group_left(name) ceph_pool_metadata{namespace=' + promQuote(ns) + ', name=' + promQuote(object.spec.?name.orValue(object.metadata.name)) + '})'
     columns:
       - name: Phase
         type: status
@@ -641,7 +653,7 @@ kinds:
                   value: object.spec.?application
         - title: Mirroring
           icon: sync_alt
-          when: object.spec.?mirroring.hasValue()
+          when: size(object.spec.?mirroring.orValue({})) > 0
           badge:
             text: 'variables.mirrorOn ? "Enabled" : "Disabled"'
             severity: 'variables.mirrorOn ? "info" : "neutral"'
@@ -815,8 +827,8 @@ kinds:
           blocks:
             - type: table
               rows: >-
-                [{"role": "metadata", "name": "", "p": object.spec.?metadataPool.orValue({})}] +
-                variables.dataPools.map(d, {"role": "data", "name": d.?name.orValue(""), "p": d})
+                [{"role": "metadata", "name": object.metadata.name + "-metadata", "p": object.spec.?metadataPool.orValue({})}] +
+                variables.dataPools.map(d, {"role": "data", "name": object.metadata.name + "-" + d.?name.orValue(""), "p": d})
               columns:
                 - name: Role
                   value: item.role
@@ -825,7 +837,7 @@ kinds:
                 - name: Replication
                   value: >-
                     item.p.?replicated.?size.orValue(0) > 0 ? string(item.p.replicated.size) + "x replicated" :
-                    item.p.?erasureCoded.hasValue() ?
+                    item.p.?erasureCoded.?dataChunks.orValue(0) > 0 ?
                       "EC " + string(item.p.erasureCoded.?dataChunks.orValue(0)) + "+" + string(item.p.erasureCoded.?codingChunks.orValue(0)) : ""
                 - name: Failure domain
                   value: item.p.?failureDomain
@@ -889,6 +901,11 @@ kinds:
       endpoints: variables.secure + variables.insecure
       instances: object.spec.?gateway.?instances.orValue(1)
       running: size(related.pods.filter(p, p.?status.?phase.orValue("") == "Running"))
+      # Pools set on the store itself; a store on shared pools or a zone has none.
+      poolRows: >-
+        [{"role": "metadata", "p": object.spec.?metadataPool.orValue({})},
+         {"role": "data", "p": object.spec.?dataPool.orValue({})}].filter(r,
+          r.p.?replicated.?size.orValue(0) > 0 || r.p.?erasureCoded.?dataChunks.orValue(0) > 0)
     related:
       pods:
         kind: /Pod
@@ -917,7 +934,7 @@ kinds:
       - name: Data pool
         value: >-
           object.spec.?dataPool.?replicated.?size.orValue(0) > 0 ? string(object.spec.dataPool.replicated.size) + "x replicated" :
-          object.spec.?dataPool.?erasureCoded.hasValue() ?
+          object.spec.?dataPool.?erasureCoded.?dataChunks.orValue(0) > 0 ?
             "EC " + string(object.spec.dataPool.erasureCoded.?dataChunks.orValue(0)) + "+" + string(object.spec.dataPool.erasureCoded.?codingChunks.orValue(0)) : ""
       - name: Zone
         value: object.spec.?zone.?name
@@ -971,6 +988,9 @@ kinds:
                   value: object.spec.?gateway.?securePort
                 - label: External IPs
                   value: object.spec.?gateway.?externalRgwEndpoints.orValue([]).map(e, e.?ip.orValue(e.?hostname.orValue(""))).join(", ")
+                - label: Advertised endpoint
+                  type: url
+                  value: object.?status.?info.?endpoint
                 - label: Zone
                   value: object.spec.?zone.?name
                 - label: Keep pools on delete
@@ -986,19 +1006,17 @@ kinds:
                   value: item
         - title: Pools
           icon: storage
-          when: object.spec.?metadataPool.hasValue() || object.spec.?dataPool.hasValue()
+          when: size(variables.poolRows) > 0
           blocks:
             - type: table
-              rows: >-
-                [{"role": "metadata", "p": object.spec.?metadataPool.orValue({})},
-                 {"role": "data", "p": object.spec.?dataPool.orValue({})}].filter(r, size(r.p) > 0)
+              rows: variables.poolRows
               columns:
                 - name: Role
                   value: item.role
                 - name: Replication
                   value: >-
                     item.p.?replicated.?size.orValue(0) > 0 ? string(item.p.replicated.size) + "x replicated" :
-                    item.p.?erasureCoded.hasValue() ?
+                    item.p.?erasureCoded.?dataChunks.orValue(0) > 0 ?
                       "EC " + string(item.p.erasureCoded.?dataChunks.orValue(0)) + "+" + string(item.p.erasureCoded.?codingChunks.orValue(0)) : ""
                 - name: Failure domain
                   value: item.p.?failureDomain
@@ -1362,3 +1380,124 @@ kinds:
           summary: string(size(related.pods))
           blocks: *podBlocks
         - *conditionsSection
+
+  ceph.rook.io/CephObjectRealm:
+    icon: public
+    variables:
+      phase: object.?status.?phase.orValue("")
+      phaseSeverity: 'variables.phase == "Ready" ? "ok" : variables.phase == "Failure" ? "error" : "info"'
+    columns:
+      - name: Phase
+        type: status
+        value: variables.phase
+      - name: Default
+        type: bool
+        value: object.spec.?defaultRealm
+    panel:
+      generic: collapse
+      sections:
+        - title: Realm
+          icon: public
+          badge:
+            text: 'variables.phase != "" ? variables.phase : "Unknown"'
+            severity: variables.phaseSeverity
+          blocks:
+            - type: fields
+              items:
+                - label: Phase
+                  type: status
+                  value: variables.phase
+                  severity: variables.phaseSeverity
+                - label: Default realm
+                  type: bool
+                  value: object.spec.?defaultRealm
+                - label: Pull endpoint
+                  type: url
+                  value: object.spec.?pull.?endpoint
+        - *conditionsSection
+
+  ceph.rook.io/CephObjectZoneGroup:
+    icon: public
+    variables:
+      phase: object.?status.?phase.orValue("")
+      phaseSeverity: 'variables.phase == "Ready" ? "ok" : variables.phase == "Failure" ? "error" : "info"'
+    columns:
+      - name: Phase
+        type: status
+        value: variables.phase
+      - name: Realm
+        value: object.spec.?realm
+    panel:
+      generic: collapse
+      sections:
+        - title: Zone group
+          icon: public
+          badge:
+            text: 'variables.phase != "" ? variables.phase : "Unknown"'
+            severity: variables.phaseSeverity
+          blocks:
+            - type: fields
+              items:
+                - label: Phase
+                  type: status
+                  value: variables.phase
+                  severity: variables.phaseSeverity
+                - label: Realm
+                  value: object.spec.?realm
+                  link: ref("ceph.rook.io", "CephObjectRealm", ns, string(object.spec.?realm.orValue("")))
+        - *conditionsSection
+
+  ceph.rook.io/CephObjectZone:
+    icon: public
+    variables:
+      phase: object.?status.?phase.orValue("")
+      phaseSeverity: 'variables.phase == "Ready" ? "ok" : variables.phase == "Failure" ? "error" : "info"'
+    columns:
+      - name: Phase
+        type: status
+        value: variables.phase
+      - name: Zone group
+        value: object.spec.?zoneGroup
+      - name: Endpoints
+        value: object.spec.?customEndpoints.orValue([]).join(", ")
+    panel:
+      generic: collapse
+      sections:
+        - title: Zone
+          icon: public
+          badge:
+            text: 'variables.phase != "" ? variables.phase : "Unknown"'
+            severity: variables.phaseSeverity
+          blocks:
+            - type: fields
+              items:
+                - label: Phase
+                  type: status
+                  value: variables.phase
+                  severity: variables.phaseSeverity
+                - label: Zone group
+                  value: object.spec.?zoneGroup
+                  link: ref("ceph.rook.io", "CephObjectZoneGroup", ns, string(object.spec.?zoneGroup.orValue("")))
+                - label: Custom endpoints
+                  value: object.spec.?customEndpoints.orValue([]).join(", ")
+                - label: Keep pools on delete
+                  type: bool
+                  value: object.spec.?preservePoolsOnDelete
+        - *conditionsSection
+
+  # A CephConnection (ceph-csi operator) has no status: only the monitors it points at.
+  csi.ceph.io/CephConnection:
+    icon: link
+    columns:
+      - name: Monitors
+        type: number
+        value: size(object.spec.?monitors.orValue([]))
+    panel:
+      generic: collapse
+      sections:
+        - title: Connection
+          icon: link
+          summary: string(size(object.spec.?monitors.orValue([]))) + " monitors"
+          blocks:
+            - type: chips
+              items: object.spec.?monitors.orValue([])

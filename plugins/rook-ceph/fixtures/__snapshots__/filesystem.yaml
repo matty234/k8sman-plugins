@@ -60,17 +60,17 @@ panel:
           limit: 20
           rows:
             - - value: metadata
-              - value: ""
+              - value: myfs-metadata
               - value: 3x replicated
               - value: null
-              - value: null
+              - value: ssd
             - - value: data
-              - value: data0
+              - value: myfs-data0
               - value: 3x replicated
               - value: host
               - value: null
             - - value: data
-              - value: archive
+              - value: myfs-archive
               - value: EC 4+2
               - value: host
               - value: null

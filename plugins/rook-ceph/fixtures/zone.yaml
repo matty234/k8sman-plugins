@@ -1,0 +1,12 @@
+apiVersion: ceph.rook.io/v1
+kind: CephObjectZone
+metadata:
+  name: my-zone
+  namespace: rook-ceph
+spec:
+  zoneGroup: my-zonegroup
+  customEndpoints:
+    - http://rook-ceph-rgw-my-store.rook-ceph.svc:80
+  preservePoolsOnDelete: true
+status:
+  phase: Ready

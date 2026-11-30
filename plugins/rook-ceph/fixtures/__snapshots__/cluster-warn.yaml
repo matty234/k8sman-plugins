@@ -72,7 +72,7 @@ panel:
               value: Configuring Ceph OSDs
             - label: Used
               type: text
-              value: 78% (4687 of 6000 GiB)
+              value: 78% (4.5 of 5.8 TiB)
             - label: Last checked
               type: age
               value: "2025-12-31T23:59:30Z"
